@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LitHub 文献总库</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #fff; --line: #e4e7ec; --text: #1a2230; --muted: #6b7484;
+    --accent: #2f6fed; --accent-soft: #eaf1ff; --danger: #d93025; --warn: #b45309;
+    --ok: #15803d; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 13.5px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  header { display: flex; align-items: center; gap: 14px; padding: 10px 20px; background: var(--panel);
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .01em; }
+  header .spacer { flex: 1; }
+  .shell { display: flex; align-items: flex-start; gap: 16px; max-width: 1680px; margin: 0 auto; padding: 16px 20px 60px; }
+  aside { width: 272px; flex: none; position: sticky; top: 62px; max-height: calc(100vh - 80px); overflow: auto;
+          background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 8px; box-shadow: var(--shadow); }
+  main { flex: 1; min-width: 0; }
+  .side-head { display: flex; align-items: center; padding: 2px 6px 8px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+  .side-head span { font-size: 11.5px; color: var(--muted); flex: 1; letter-spacing: .03em; text-transform: uppercase; }
+  .mini { border: 1px solid var(--line); background: #fff; border-radius: 6px; font-size: 11px; padding: 2px 7px; cursor: pointer; color: var(--muted); }
+  .mini:hover { border-color: var(--accent); color: var(--accent); }
+  .tnode { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+  .tnode:hover { background: #f3f5f8; }
+  .tnode.active { background: var(--accent-soft); color: var(--accent); }
+  .tnode .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tnode .cnt { font-size: 11px; color: var(--muted); }
+  .tnode .ops { display: none; gap: 2px; }
+  .tnode:hover .ops { display: flex; }
+  .tnode .ops button { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 11px; padding: 0 3px; }
+  .tnode .ops button:hover { color: var(--accent); }
+  .side-foot { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+  .sect { margin-top: 10px; }
+
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .metric { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px; box-shadow: var(--shadow); }
+  .metric .k { font-size: 11px; color: var(--muted); }
+  .metric .v { font-size: 21px; font-weight: 650; margin-top: 1px; }
+  .metric .s { font-size: 11px; color: var(--muted); }
+  .metric .s .gap { color: var(--warn); }
+  .bar { height: 5px; border-radius: 3px; background: #eef1f5; margin-top: 7px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; box-shadow: var(--shadow); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .row:last-child { margin-bottom: 0; }
+  input[type=text], select, textarea { border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; font: inherit; background: #fff; color: var(--text); }
+  textarea { width: 100%; min-height: 90px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  button.act { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 11px; cursor: pointer; font-size: 12.5px; }
+  button.act:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.06); color: #fff; }
+  button.danger { color: var(--danger); border-color: #f2c7c3; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 11.5px; white-space: nowrap; }
+  tbody tr:hover { background: #fafbfd; }
+  .pill { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); background: #fff; color: var(--muted); white-space: nowrap; }
+  .pill.ok { color: var(--ok); border-color: #b7ebc9; background: #f0fdf4; }
+  .pill.warn { color: var(--warn); border-color: #fbe3a3; background: #fffbeb; }
+  .pill.bad { color: var(--danger); border-color: #f5c2be; background: #fef2f2; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+  .title-link { color: var(--text); cursor: pointer; font-weight: 500; }
+  .title-link:hover { color: var(--accent); }
+  td.venue { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  input.invalid { border-color: var(--danger); background: #fef2f2; }
+  .dot { font-size: 14px; line-height: 1; }
+  .dot.yes { color: var(--ok); } .dot.no { color: #ccd3dd; } .dot.part { color: var(--warn); }
+  .empty { color: var(--muted); padding: 14px 2px; font-size: 12.5px; }
+  .toast { position: fixed; right: 18px; bottom: 18px; max-width: 460px; padding: 9px 13px; border-radius: 8px;
+           background: #101828; color: #fff; font-size: 12.5px; opacity: 0; transform: translateY(6px); transition: .18s;
+           pointer-events: none; z-index: 300; white-space: pre-wrap; }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.err { background: #912018; }
+
+  .drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(760px, 94vw); background: var(--panel);
+            border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(16,24,40,.10);
+            transform: translateX(102%); transition: transform .22s ease; z-index: 100; display: flex; flex-direction: column; }
+  .drawer.open { transform: none; }
+  .drawer-head { padding: 14px 18px 10px; border-bottom: 1px solid var(--line); }
+  .drawer-head h2 { font-size: 15px; margin: 0 0 3px; font-weight: 650; line-height: 1.35; }
+  .drawer-body { flex: 1; overflow: auto; padding: 12px 18px 20px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 12px; flex-wrap: wrap; }
+  .tabs button { border: none; background: none; padding: 7px 11px; cursor: pointer; font: inherit; font-size: 12.5px;
+                 color: var(--muted); border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .pane { display: none; } .pane.active { display: block; }
+  pre { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 11px;
+        max-height: 58vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  iframe.pdf { width: 100%; height: 58vh; border: 1px solid var(--line); border-radius: 8px; background: #4b5563; }
+  .md-body { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px;
+             max-height: 58vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+             line-height: 1.6; }
+  .md-img { display: block; max-width: 100%; height: auto; margin: 10px 0;
+            border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .kv div { margin-bottom: 3px; font-size: 12.5px; }
+  .kv .k { color: var(--muted); display: inline-block; min-width: 70px; }
+
+  .modal { position: fixed; inset: 0; background: rgba(16,24,40,.42); display: none; align-items: center; justify-content: center; z-index: 200; padding: 24px; }
+  .modal.open { display: flex; }
+  .modal-box { background: var(--panel); border-radius: 12px; width: min(860px, 96vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(16,24,40,.24); }
+  .modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .modal-head h3 { margin: 0; font-size: 14px; flex: 1; }
+  .modal-body { padding: 14px 16px; overflow: auto; }
+
+  .welcome { background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 36px 24px; text-align: center; }
+  .welcome h2 { margin: 0 0 6px; font-size: 16px; }
+  .welcome p { color: var(--muted); font-size: 12.5px; margin: 0 auto 16px; max-width: 520px; }
+  .proj-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 18px; text-align: left; }
+  .proj-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; background: #fff; }
+  .proj-card:hover { border-color: var(--accent); }
+  .proj-card .nm { font-weight: 600; margin-bottom: 3px; }
+  .proj-card .dir { font-size: 11px; color: var(--muted); word-break: break-all; }
+  @media (max-width: 900px) { aside { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>文献总库</h1>
+  <span class="muted mono" id="hint"></span>
+  <span class="spacer"></span>
+  <button class="act" id="btn-refresh">刷新</button>
+</header>
+
+<div class="shell">
+  <aside>
+    <div class="side-head"><span>项目</span><button class="mini" id="btn-new-project">＋ 项目</button></div>
+    <div id="project-list"></div>
+    <div class="sect" id="tag-sect" style="display:none">
+      <div class="side-head"><span>标签</span><button class="mini" id="btn-new-tag">＋ 标签</button></div>
+      <div id="tag-list"></div>
+    </div>
+    <div class="side-foot" id="side-foot" style="display:none">
+      <div class="tnode" id="btn-guide"><span class="nm">项目说明</span></div>
+    </div>
+  </aside>
+
+  <main>
+    <div id="welcome" class="welcome">
+      <h2>还没有选中项目</h2>
+      <p>一个项目 = 一个文件夹 + 一个数据库 + 一份说明。项目和项目之间完全隔离，标签只在本项目内有效。</p>
+      <button class="act primary" id="btn-new-project-2">新建项目</button>
+      <div class="proj-cards" id="proj-cards"></div>
+    </div>
+
+    <div id="project-view" style="display:none">
+      <div class="metrics" id="metrics"></div>
+      <div class="card">
+        <div class="row">
+          <span id="scope-label" style="font-weight:600"></span>
+          <span class="muted mono" id="scope-dir"></span>
+          <span style="flex:1"></span>
+          <input type="text" id="q" placeholder="标题 / DOI / 摘要" style="width:180px" />
+          <input type="text" id="f-venue" placeholder="期刊 / 会议" style="width:120px" />
+          <input type="text" id="f-year" placeholder="年份 2020-2024" style="width:132px" />
+          <select id="f-annot"><option value="">标注目的</option></select>
+          <select id="f-annot-state">
+            <option value="has">已有</option><option value="missing">缺</option>
+          </select>
+          <select id="f-missing">
+            <option value="">客观产物</option>
+            <option value="pdf">缺 PDF</option>
+            <option value="markdown">缺解析</option>
+          </select>
+          <select id="f-arch">
+            <option value="false">在用</option><option value="">全部状态</option><option value="true">已归档</option>
+          </select>
+          <select id="f-order">
+            <option value="">最近更新</option><option value="year">年份</option><option value="title">标题</option>
+          </select>
+          <button class="act" id="btn-search">查询</button>
+        </div>
+
+        <div class="row" id="bulk" style="display:none;background:#f8fafc;border:1px dashed var(--line);border-radius:8px;padding:7px 9px">
+          <span id="sel-count"></span>
+          <select id="assign-target" style="max-width:230px"></select>
+          <button class="act" id="btn-assign">加标签</button>
+          <button class="act" id="btn-unassign">去标签</button>
+          <span class="muted">|</span>
+          <button class="act" id="btn-archive">归档</button>
+          <button class="act danger" id="btn-delete">删除</button>
+          <button class="act" id="btn-clear-sel">取消</button>
+        </div>
+
+        <div id="papers"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="drawer" id="drawer">
+  <div class="drawer-head">
+    <h2 id="d-title"></h2>
+    <div class="muted mono" id="d-sub"></div>
+    <div class="row" style="margin:8px 0 0">
+      <span id="d-cats"></span>
+      <span style="flex:1"></span>
+      <button class="act" id="d-close">关闭</button>
+    </div>
+  </div>
+  <div class="drawer-body">
+    <div class="tabs" id="d-tabs">
+      <button data-pane="meta" class="active">元数据</button>
+      <button data-pane="pdf">PDF</button>
+      <button data-pane="annot">标注</button>
+      <button data-pane="md">Markdown</button>
+      <button data-pane="ops">操作</button>
+    </div>
+    <div class="pane active" id="pane-meta">
+      <div class="kv" id="d-meta"></div>
+      <div class="muted" style="font-size:11.5px;margin:12px 0 4px">摘要</div>
+      <pre id="d-abstract" style="max-height:26vh"></pre>
+    </div>
+    <div class="pane" id="pane-pdf"><div id="d-pdf"></div></div>
+    <div class="pane" id="pane-annot"><div id="d-annot"></div></div>
+    <div class="pane" id="pane-md"><div id="d-md" class="md-body muted">切到 Markdown 页签时加载全文</div></div>
+    <div class="pane" id="pane-ops">
+      <div id="d-status"></div>
+      <div class="muted" style="font-size:11.5px;margin:12px 0 4px">标签</div>
+      <div class="row">
+        <select id="d-assign" style="max-width:260px"></select>
+        <button class="act" id="d-assign-add">加入</button>
+        <button class="act" id="d-assign-rm">移出</button>
+      </div>
+      <div class="muted" style="font-size:11.5px;margin:12px 0 4px">备注</div>
+      <textarea id="d-note"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="act" id="d-save-note">保存备注</button>
+        <button class="act" id="d-archive">归档 / 取消归档</button>
+        <button class="act danger" id="d-delete">删除文献</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="guide-modal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="guide-title">项目说明</h3>
+      <span class="muted mono" id="guide-path"></span>
+      <button class="act" id="guide-close">关闭</button>
+    </div>
+    <div class="modal-body"><pre id="guide-body" style="max-height:70vh"></pre></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const state = {
+  projects: [], current: null, tags: [],
+  tagFilter: { type: "all", id: null, name: "全部文献" },
+  sel: new Set(), offset: 0, limit: 60, total: 0, currentPaper: null, overview: null,
+  fullMarkdown: null,
+};
+const KINDS = { pdf: "PDF", markdown: "解析" };
+
+function toast(msg, err) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.className = "toast show" + (err ? " err" : "");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 4000);
+}
+
+async function api(path, opts) {
+  const res = await fetch("/api/v1" + path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+  if (!res.ok) {
+    const msg = data && data.error ? data.error.code + ": " + data.error.message : res.status + " " + res.statusText;
+    throw new Error(msg);
+  }
+  return data;
+}
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pbase = (pid) => "/projects/" + encodeURIComponent(pid);
+
+/* ---------------- 项目 ---------------- */
+
+async function loadProjects() {
+  const data = await api("/projects");
+  state.projects = data.projects;
+  if (state.current) {
+    const fresh = data.projects.find((x) => x.project_id === state.current.project_id);
+    if (fresh) state.current = fresh;
+  }
+  $("#hint").textContent = data.projects.length + " 个项目 · " + data.total_papers + " 篇";
+  $("#project-list").innerHTML = data.projects.length
+    ? data.projects.map((p) =>
+        '<div class="tnode' + (state.current && state.current.project_id === p.project_id ? " active" : "") +
+        '" data-project="' + esc(p.project_id) + '">' +
+        '<span class="nm" title="' + esc(p.dir) + '">' + esc(p.name) + "</span>" +
+        '<span class="cnt">' + p.total_papers + "</span>" +
+        '<span class="ops"><button data-rename-project="' + esc(p.project_id) + '" title="改名">改名</button>' +
+        '<button data-del-project="' + esc(p.project_id) + '" title="删除（移到 _trash）">×</button></span></div>'
+      ).join("")
+    : '<div class="empty">还没有项目。</div>';
+  $("#proj-cards").innerHTML = data.projects.map((p) =>
+    '<div class="proj-card" data-project="' + esc(p.project_id) + '">' +
+    '<div class="nm">' + esc(p.name) + " <span class='muted'>" + p.total_papers + "</span></div>" +
+    '<div class="muted" style="font-size:11.5px">有标注 ' + p.annotated + " · 缺 " +
+    (p.missing.pdf + p.missing.markdown) + "</div>" +
+    '<div class="dir">' + esc(p.dir) + "</div></div>"
+  ).join("");
+}
+
+function selectProject(pid) {
+  const p = state.projects.find((x) => x.project_id === pid);
+  if (!p) return;
+  state.current = p;
+  state.tagFilter = { type: "all", id: null, name: "全部文献" };
+  state.offset = 0;
+  state.sel.clear();
+  $("#welcome").style.display = "none";
+  $("#project-view").style.display = "block";
+  $("#tag-sect").style.display = "block";
+  $("#side-foot").style.display = "block";
+  $("#scope-label").textContent = p.name;
+  $("#scope-dir").textContent = p.dir;
+  loadOverview().then(loadTags).then(loadPapers);
+  loadProjects();
+}
+
+/* ---------------- 标签 ---------------- */
+
+async function loadTags() {
+  if (!state.current) return;
+  const data = await api(pbase(state.current.project_id) + "/categories");
+  state.tags = data.items;
+  const row = (type, id, name, count) =>
+    '<div class="tnode' + (state.tagFilter.type === type && state.tagFilter.id === id ? " active" : "") +
+    '" data-tag="' + type + '" data-id="' + esc(id || "") + '" data-name="' + esc(name) + '">' +
+    '<span class="nm">' + esc(name) + '</span><span class="cnt">' + count + "</span>" +
+    (type === "cat"
+      ? '<span class="ops"><button data-rename-tag="' + esc(id) + '" title="改名">改名</button>' +
+        '<button data-del-tag="' + esc(id) + '" title="删除标签（文献保留）">×</button></span>'
+      : "") + "</div>";
+  const total = state.overview ? state.overview.total_papers
+    : (state.current ? state.current.total_papers : 0);
+  $("#tag-list").innerHTML =
+    row("all", null, "全部文献", total) +
+    row("none", null, "未打标签", data.uncategorized) +
+    state.tags.map((t) => row("cat", t.category_id, t.name, t.paper_count)).join("");
+
+  const opts = state.tags.length
+    ? state.tags.map((t) => '<option value="' + esc(t.category_id) + '">' + esc(t.name) + "</option>").join("")
+    : '<option value="">（先新建标签）</option>';
+  $("#assign-target").innerHTML = opts;
+  $("#d-assign").innerHTML = opts;
+}
+
+/* ---------------- 概览 ---------------- */
+
+async function loadOverview() {
+  if (!state.current) return;
+  const o = await api(pbase(state.current.project_id) + "/overview");
+  state.overview = o;
+  const pct = (n) => o.total_papers ? Math.round((n / o.total_papers) * 100) : 0;
+  const card = (k, v, s, n) =>
+    '<div class="metric"><div class="k">' + k + '</div><div class="v">' + v + "</div>" +
+    (s ? '<div class="s">' + s + "</div>" : "") +
+    (n == null ? "" : '<div class="bar"><i style="width:' + pct(n) + '%"></i></div>') + "</div>";
+  const gap = (n) => n ? '<span class="gap">缺 ' + n + "</span>" : "无缺口";
+  const kinds = o.annotation_kinds || [];
+  $("#metrics").innerHTML =
+    card("文献总数", o.total_papers, o.category_count + " 个标签 · " + o.uncategorized + " 篇无标签" +
+      (o.archived ? " · " + o.archived + " 篇已归档" : "")) +
+    card("有标注", o.annotated, kinds.length ? kinds.length + " 种标注目的" : "还没有任何标注", o.annotated) +
+    card("有 PDF", o.with_pdf, gap(o.missing.pdf), o.with_pdf) +
+    card("已解析", o.parsed, (o.partial_parse ? o.partial_parse + " 篇不完整 · " : "") + gap(o.missing.markdown), o.parsed) +
+    card("缺 PDF", o.missing.pdf, "还没下载原文", null) +
+    card("缺解析", o.missing.markdown, "还没跑 Markdown", null);
+
+  const sel = $("#f-annot");
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">标注目的</option>' +
+    kinds.map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + " (" + k.papers + ")</option>").join("");
+  if (cur && kinds.some((k) => k.kind === cur)) sel.value = cur;
+}
+
+/* ---------------- 文献列表 ---------------- */
+
+function yearRange() {
+  const raw = $("#f-year").value.trim();
+  if (!raw) return null;
+  const range = raw.match(/^(\d{4})\s*[-~—]\s*(\d{4})$/);
+  if (range) return [Number(range[1]), Number(range[2])];
+  if (/^\d{4}$/.test(raw)) return [Number(raw), Number(raw)];
+  return "bad";
+}
+
+function paperQuery() {
+  const p = new URLSearchParams();
+  p.set("limit", state.limit);
+  p.set("offset", state.offset);
+  if (state.tagFilter.type === "cat") p.set("category_id", state.tagFilter.id);
+  if (state.tagFilter.type === "none") p.set("uncategorized", "true");
+  const q = $("#q").value.trim(); if (q) p.set("q", q);
+  const venue = $("#f-venue").value.trim(); if (venue) p.set("venue", venue);
+  const yr = yearRange();
+  $("#f-year").classList.toggle("invalid", yr === "bad");
+  if (yr && yr !== "bad") { p.set("year_from", yr[0]); p.set("year_to", yr[1]); }
+  const ann = $("#f-annot").value;
+  if (ann) {
+    const state_ = $("#f-annot-state").value;
+    if (state_ === "missing") p.set("missing_annotation", ann);
+    else p.set("has_annotation", ann);
+  }
+  const miss = $("#f-missing").value; if (miss) p.set("missing", miss);
+  const arch = $("#f-arch").value; if (arch) p.set("archived", arch);
+  const order = $("#f-order").value; if (order) p.set("order", order);
+  return p.toString();
+}
+
+function artifactDots(p) {
+  const pdf = p.has_pdf ? "yes" : "no";
+  const md = p.has_markdown ? (p.md_partial ? "part" : "yes") : "no";
+  const tip = (ok, label) => '<span class="dot ' + ok + '" title="' + label + '">' +
+    (ok === "yes" ? "●" : ok === "part" ? "◐" : "○") + "</span>";
+  return "<td>" + tip(pdf, "PDF") + "</td><td>" + tip(md, "解析") + "</td>";
+}
+
+function annotationCell(p) {
+  if (!p.annotations || !p.annotations.length) return '<span class="muted">-</span>';
+  const shown = p.annotations.slice(0, 2).map((k) =>
+    '<span class="pill" title="' + esc(k) + '">' + esc(k) + "</span>").join(" ");
+  const more = p.annotations.length > 2
+    ? ' <span class="muted" title="' + esc(p.annotations.slice(2).join(", ")) + '">+' + (p.annotations.length - 2) + "</span>"
+    : "";
+  return shown + more;
+}
+
+function missingPill(p) {
+  if (!p.missing || !p.missing.length) return '<span class="pill ok">齐</span>';
+  return p.missing.map((k) => '<span class="pill warn">缺' + esc(KINDS[k] || k) + "</span>").join(" ");
+}
+
+async function loadPapers() {
+  if (!state.current) return;
+  const pid = state.current.project_id;
+  const data = await api(pbase(pid) + "/papers?" + paperQuery());
+  state.total = data.total;
+  $("#scope-label").textContent = state.current.name + " / " + state.tagFilter.name;
+  if (!data.items.length) {
+    $("#papers").innerHTML = '<div class="empty">这里还没有文献。</div>';
+    return;
+  }
+  $("#papers").innerHTML =
+    '<table><thead><tr><th style="width:26px"><input type="checkbox" id="pick-all"></th>' +
+    '<th>标题</th><th>期刊 / 会议</th><th>年</th><th>标注</th><th title="PDF">P</th><th title="解析">M</th>' +
+    "<th>缺口</th></tr></thead><tbody>" +
+    data.items.map((p) =>
+      "<tr><td><input type='checkbox' class='pick' data-id='" + esc(p.paper_id) + "'" + (state.sel.has(p.paper_id) ? " checked" : "") + "></td>" +
+      '<td><a class="title-link" data-open="' + esc(p.paper_id) + '">' + esc(p.title) + "</a>" +
+      (p.archived ? ' <span class="pill">已归档</span>' : "") +
+      (p.doi ? '<div class="muted mono">' + esc(p.doi) + "</div>" : "") + "</td>" +
+      '<td class="venue" title="' + esc(p.venue || "") + '">' + (p.venue ? esc(p.venue) : '<span class="muted">-</span>') + "</td>" +
+      "<td>" + (p.year || "-") + "</td>" +
+      "<td>" + annotationCell(p) + "</td>" +
+      artifactDots(p) +
+      "<td>" + missingPill(p) + "</td></tr>"
+    ).join("") + "</tbody></table>" +
+    '<div class="row" style="margin-top:10px"><button class="act" id="prev">上一页</button><button class="act" id="next">下一页</button>' +
+    '<span class="muted">共 ' + data.total + " 篇 · 第 " + (Math.floor(state.offset / state.limit) + 1) + " 页</span></div>";
+
+  $("#prev").onclick = () => { state.offset = Math.max(0, state.offset - state.limit); loadPapers(); };
+  $("#next").onclick = () => { state.offset += state.limit; loadPapers(); };
+  document.querySelectorAll(".pick").forEach((cb) => cb.onchange = () => {
+    cb.checked ? state.sel.add(cb.dataset.id) : state.sel.delete(cb.dataset.id);
+    syncSel();
+  });
+  $("#pick-all").onchange = (e) => {
+    document.querySelectorAll(".pick").forEach((cb) => {
+      cb.checked = e.target.checked;
+      e.target.checked ? state.sel.add(cb.dataset.id) : state.sel.delete(cb.dataset.id);
+    });
+    syncSel();
+  };
+  syncSel();
+}
+
+function syncSel() {
+  const n = state.sel.size;
+  $("#bulk").style.display = n ? "flex" : "none";
+  $("#sel-count").textContent = "已选 " + n + " 篇";
+}
+
+/* ---------------- 详情 ---------------- */
+
+async function openPaper(id) {
+  const pid = state.current.project_id;
+  // 先只取元数据：全文可能几十万字，等切到 Markdown 页签再按需拉
+  const p = await api(pbase(pid) + "/papers/" + encodeURIComponent(id) + "?max_chars=0");
+  state.currentPaper = p;
+  state.fullMarkdown = null;
+  $("#d-title").textContent = p.title;
+  $("#d-sub").textContent = [p.venue, p.year, p.doi, p.paper_id].filter(Boolean).join(" · ");
+  $("#d-cats").innerHTML = p.categories.length
+    ? p.categories.map((c) => '<span class="pill">' + esc(c.name) + "</span>").join(" ")
+    : '<span class="muted" style="font-size:12px">未打标签</span>';
+  $("#d-meta").innerHTML =
+    '<div><span class="k">期刊 / 会议</span>' + (p.venue ? esc(p.venue) : '<span class="muted">-</span>') + "</div>" +
+    '<div><span class="k">作者</span>' + esc((p.authors || []).slice(0, 10).join(", ") || "-") + "</div>" +
+    '<div><span class="k">来源</span>' + esc(p.source || "-") + "</div>" +
+    '<div><span class="k">解析</span>' + (!p.markdown && p.missing.includes("markdown") ? "未解析" : (p.md_partial ? "部分页 " + (p.md_pages_parsed || "?") + " / " + (p.md_pages_total || "?") : "完整")) + "</div>" +
+    '<div><span class="k">图片</span>' + ((p.images || []).length ? (p.images.length + " 张") : "-") + "</div>" +
+    '<div><span class="k">标注</span>' + (p.annotations.length
+      ? p.annotations.map((a) => '<span class="pill">' + esc(a.kind) + "</span>").join(" ")
+      : '<span class="muted">-</span>') + "</div>";
+  $("#d-abstract").textContent = p.abstract || "（无摘要）";
+  $("#d-annot").innerHTML = p.annotations.length
+    ? p.annotations.map((a) =>
+        '<div style="margin-bottom:14px"><div class="row" style="margin-bottom:4px">' +
+        '<span class="pill">' + esc(a.kind) + "</span>" +
+        '<span class="muted mono" style="font-size:11.5px">' + esc(a.model || "未知模型") + " · " + esc(a.updated_at) + "</span>" +
+        '</div><pre style="max-height:32vh">' + esc(JSON.stringify(a.values, null, 2)) + "</pre></div>").join("")
+    : '<div class="empty">还没有任何标注。不同目的的标注用不同 kind（如 tag.relevance、extract.dataset），互不覆盖。</div>';
+  $("#d-md").textContent = p.missing.includes("markdown") ? "（尚未解析）" : "（切到本页签后加载全文）";  const hasPdf = !p.missing.includes("pdf");
+  $("#d-pdf").innerHTML = hasPdf
+    ? '<div class="row"><a href="/api/v1' + pbase(pid) + "/papers/" + encodeURIComponent(p.paper_id) + '/file?kind=pdf" target="_blank">新窗口打开 / 下载</a></div>' +
+      '<div class="empty" data-pdf-placeholder>切到本页签后加载预览</div>'
+    : '<div class="empty">还没有 PDF。</div>';
+  $("#d-note").value = p.note || "";
+  $("#d-status").innerHTML =
+    '<div class="kv"><div><span class="k">缺口</span>' +
+      (p.missing.length ? p.missing.map((k) => '<span class="pill warn">' + esc(KINDS[k] || k) + "</span>").join(" ") : '<span class="pill ok">PDF / 解析齐全</span>') +
+    '</div><div><span class="k">标注目的</span>' + (p.annotations.length ? p.annotations.length + " 种" : "0") + "</div></div>";
+  $("#drawer").classList.add("open");
+  switchPane("meta");
+}
+
+function switchPane(name) {
+  document.querySelectorAll("#d-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.pane === name));
+  document.querySelectorAll(".drawer .pane").forEach((el) => el.classList.toggle("active", el.id === "pane-" + name));
+  if (name === "md") ensureMarkdown();
+  if (name === "pdf") ensurePdf();
+}
+
+async function ensureMarkdown() {
+  const p = state.currentPaper;
+  if (!p || state.fullMarkdown !== null || p.missing.includes("markdown")) return;
+  const box = $("#d-md");
+  box.textContent = "加载中…";
+  const full = await api(pbase(state.current.project_id) + "/papers/" + encodeURIComponent(p.paper_id) + "?max_chars=2000000");
+  state.fullMarkdown = full.markdown || "";
+  if (state.currentPaper && state.currentPaper.paper_id === p.paper_id) {
+    state.currentPaper.images = full.images || [];
+    box.classList.remove("muted");
+    box.innerHTML = renderMarkdown(state.fullMarkdown, full.images || [], p.paper_id);
+  }
+}
+
+/// 只把图片引用渲染成 <img>，其余按纯文本转义，避免注入。
+function renderMarkdown(text, images, paperId) {
+  if (!text) return '<span class="muted">（尚未解析）</span>';
+  const names = new Set(images.map((i) => i.name));
+  const re = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(text))) {
+    out += esc(text.slice(last, m.index));
+    const name = m[2].replace(/^\.?\//, "").replace(/^images\//, "");
+    if (names.has(name)) {
+      const url = "/api/v1" + pbase(state.current.project_id) +
+        "/papers/" + encodeURIComponent(paperId) + "/images/" + encodeURIComponent(name);
+      out += '<img class="md-img" loading="lazy" alt="' + esc(m[1] || name) + '" src="' + url + '">';
+    } else {
+      out += esc(m[0]);
+    }
+    last = re.lastIndex;
+  }
+  return out + esc(text.slice(last));
+}
+
+function ensurePdf() {
+  const p = state.currentPaper;
+  const host = $("#d-pdf");
+  if (!p || p.missing.includes("pdf") || host.querySelector("iframe")) return;
+  const placeholder = host.querySelector("[data-pdf-placeholder]");
+  if (placeholder) placeholder.remove();
+  const iframe = document.createElement("iframe");
+  iframe.className = "pdf";
+  iframe.src = "/api/v1" + pbase(state.current.project_id) + "/papers/" + encodeURIComponent(p.paper_id) + "/file?kind=pdf";
+  host.appendChild(iframe);
+}
+
+/* ---------------- 操作 ---------------- */
+
+async function assign(mode) {
+  const ids = [...state.sel];
+  const cid = $("#assign-target").value;
+  if (!cid) return toast("请先选择标签", true);
+  const res = await api(pbase(state.current.project_id) + "/papers/assign", { method: "POST",
+    body: JSON.stringify({ paper_ids: ids, category_ids: [cid], mode }) });
+  toast((mode === "remove" ? "已去掉标签 " : "已加标签 ") + res.paper_count + " 篇");
+  state.sel.clear();
+  await loadOverview();
+  await loadTags();
+  await loadPapers();
+}
+
+async function archive(ids, val) {
+  for (const id of ids) {
+    await api(pbase(state.current.project_id) + "/papers/" + encodeURIComponent(id), {
+      method: "PATCH", body: JSON.stringify({ archived: val }) });
+  }
+  toast(val ? "已归档 " + ids.length + " 篇" : "已取消归档 " + ids.length + " 篇");
+  state.sel.clear();
+  await Promise.all([loadPapers(), loadOverview()]);
+}
+
+async function removePapers(ids) {
+  if (!confirm("删除 " + ids.length + " 篇文献及其全部文件？不可恢复。")) return;
+  for (const id of ids) {
+    await api(pbase(state.current.project_id) + "/papers/" + encodeURIComponent(id), { method: "DELETE" });
+  }
+  toast("已删除 " + ids.length + " 篇");
+  state.sel.clear();
+  $("#drawer").classList.remove("open");
+  await loadProjects();
+  await loadOverview();
+  await loadTags();
+  await loadPapers();
+}
+
+async function createProject() {
+  const name = prompt("新项目名称（每个项目独立一个文件夹和数据库）");
+  if (!name || !name.trim()) return;
+  const p = await api("/projects", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
+  toast("项目已创建：" + p.dir);
+  await loadProjects();
+  selectProject(p.project_id);
+}
+
+async function createTag() {
+  const name = prompt("新标签名称（本项目内有效）");
+  if (!name || !name.trim()) return;
+  try {
+    await api(pbase(state.current.project_id) + "/categories", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
+    toast("标签已创建");
+    loadTags();
+  } catch (err) { toast(err.message, true); }
+}
+
+async function showGuide() {
+  if (!state.current) return;
+  const g = await api(pbase(state.current.project_id) + "/guide");
+  $("#guide-title").textContent = "项目说明（由项目数据生成）";
+  $("#guide-path").textContent = g.path;
+  $("#guide-body").textContent = g.markdown;
+  $("#guide-modal").classList.add("open");
+}
+
+async function patchCurrent(body) {
+  const p = state.currentPaper;
+  if (!p) return;
+  await api(pbase(state.current.project_id) + "/papers/" + encodeURIComponent(p.paper_id), {
+    method: "PATCH", body: JSON.stringify(body) });
+  await openPaper(p.paper_id);
+  await Promise.all([loadPapers(), loadOverview()]);
+}
+
+/* ---------------- 事件 ---------------- */
+
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  const rt = t.closest("[data-rename-tag]");
+  if (rt) {
+    e.stopPropagation();
+    const name = prompt("新的标签名称");
+    if (name) {
+      try { await api(pbase(state.current.project_id) + "/categories/" + rt.dataset.renameTag, { method: "PATCH", body: JSON.stringify({ name }) }); loadTags(); }
+      catch (err) { toast(err.message, true); }
+    }
+    return;
+  }
+  const dt = t.closest("[data-del-tag]");
+  if (dt) {
+    e.stopPropagation();
+    if (confirm("删除该标签？文献不会被删除。")) {
+      try {
+        await api(pbase(state.current.project_id) + "/categories/" + dt.dataset.delTag, { method: "DELETE" });
+        if (state.tagFilter.id === dt.dataset.delTag) state.tagFilter = { type: "all", id: null, name: "全部文献" };
+        await loadTags(); loadPapers();
+      } catch (err) { toast(err.message, true); }
+    }
+    return;
+  }
+  const rp = t.closest("[data-rename-project]");
+  if (rp) {
+    e.stopPropagation();
+    const name = prompt("新的项目名称");
+    if (name) {
+      try { await api("/projects/" + rp.dataset.renameProject, { method: "PATCH", body: JSON.stringify({ name }) }); await loadProjects(); if (state.current && state.current.project_id === rp.dataset.renameProject) selectProject(rp.dataset.renameProject); }
+      catch (err) { toast(err.message, true); }
+    }
+    return;
+  }
+  const dp = t.closest("[data-del-project]");
+  if (dp) {
+    e.stopPropagation();
+    if (confirm("删除整个项目？文件夹会移到 _trash，文献、PDF、数据库都随之移走。")) {
+      try {
+        await api("/projects/" + dp.dataset.delProject, { method: "DELETE" });
+        if (state.current && state.current.project_id === dp.dataset.delProject) {
+          state.current = null;
+          $("#welcome").style.display = "block";
+          $("#project-view").style.display = "none";
+          $("#tag-sect").style.display = "none";
+          $("#side-foot").style.display = "none";
+        }
+        toast("项目已移入 _trash");
+        await loadProjects();
+      } catch (err) { toast(err.message, true); }
+    }
+    return;
+  }
+  const proj = t.closest("[data-project]");
+  if (proj) return selectProject(proj.dataset.project);
+  const tag = t.closest("[data-tag]");
+  if (tag) {
+    state.tagFilter = { type: tag.dataset.tag, id: tag.dataset.id || null, name: tag.dataset.name };
+    state.offset = 0;
+    state.sel.clear();
+    loadTags();
+    return loadPapers();
+  }
+  const open = t.closest("[data-open]");
+  if (open) return openPaper(open.dataset.open);
+});
+
+$("#btn-new-project").onclick = createProject;
+$("#btn-new-project-2").onclick = createProject;
+$("#btn-new-tag").onclick = createTag;
+$("#btn-guide").onclick = showGuide;
+$("#guide-close").onclick = () => $("#guide-modal").classList.remove("open");
+$("#guide-modal").onclick = (e) => { if (e.target.id === "guide-modal") $("#guide-modal").classList.remove("open"); };
+$("#btn-refresh").onclick = () => {
+  loadProjects().then(() => {
+    if (state.current) loadOverview().then(loadTags).then(loadPapers);
+  });
+};
+$("#btn-search").onclick = () => { state.offset = 0; loadPapers(); };
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") { state.offset = 0; loadPapers(); } });
+$("#f-venue").addEventListener("keydown", (e) => { if (e.key === "Enter") { state.offset = 0; loadPapers(); } });
+$("#f-year").addEventListener("keydown", (e) => { if (e.key === "Enter") { state.offset = 0; loadPapers(); } });
+$("#f-year").addEventListener("input", () => {
+  $("#f-year").classList.toggle("invalid", yearRange() === "bad");
+});
+$("#f-annot").onchange = $("#f-annot-state").onchange = $("#f-missing").onchange = $("#f-arch").onchange = $("#f-order").onchange = () => { state.offset = 0; loadPapers(); };
+
+$("#btn-assign").onclick = () => assign("add");
+$("#btn-unassign").onclick = () => assign("remove");
+$("#btn-archive").onclick = () => archive([...state.sel], true);
+$("#btn-delete").onclick = () => removePapers([...state.sel]);
+$("#btn-clear-sel").onclick = () => {
+  state.sel.clear();
+  document.querySelectorAll(".pick").forEach((cb) => (cb.checked = false));
+  syncSel();
+};
+
+$("#d-close").onclick = () => $("#drawer").classList.remove("open");
+document.querySelectorAll("#d-tabs button").forEach((b) => b.onclick = () => switchPane(b.dataset.pane));
+$("#d-assign-add").onclick = () => {
+  const cid = $("#d-assign").value;
+  if (!cid || !state.currentPaper) return toast("请先选择标签", true);
+  api(pbase(state.current.project_id) + "/papers/assign", { method: "POST",
+    body: JSON.stringify({ paper_ids: [state.currentPaper.paper_id], category_ids: [cid], mode: "add" }) })
+    .then(() => { toast("已加入"); openPaper(state.currentPaper.paper_id); loadTags(); });
+};
+$("#d-assign-rm").onclick = () => {
+  const cid = $("#d-assign").value;
+  if (!cid || !state.currentPaper) return;
+  api(pbase(state.current.project_id) + "/papers/assign", { method: "POST",
+    body: JSON.stringify({ paper_ids: [state.currentPaper.paper_id], category_ids: [cid], mode: "remove" }) })
+    .then(() => { toast("已移出"); openPaper(state.currentPaper.paper_id); loadTags(); });
+};
+$("#d-save-note").onclick = () => patchCurrent({ note: $("#d-note").value }).then(() => toast("备注已保存"));
+$("#d-archive").onclick = () => patchCurrent({ archived: !state.currentPaper.archived }).then(() => toast("已切换归档状态"));
+$("#d-delete").onclick = () => removePapers([state.currentPaper.paper_id]);
+
+loadProjects().then(() => {
+  if (state.projects.length) selectProject(state.projects[0].project_id);
+});
+</script>
+</body>
+</html>
