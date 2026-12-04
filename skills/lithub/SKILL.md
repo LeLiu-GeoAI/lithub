@@ -260,7 +260,7 @@ GET    /schemas                                 每种标注目的的可选字�
 POST   /schemas
 PATCH  /projects/{pid}                          {"name":"...","description":"..."}  可只给一个
 PATCH  /categories/{cid}                        {"name":"...","note":"..."}          可只给一个
-GET    /doctor                                  一致性体检（只读）：stale_path / unrecorded_file / missing_file / orphan_dir
+GET    /doctor                                  一致性体检（只读）：stale_path / unrecorded_file / missing_file / orphan_dir / path_separators
 POST   /doctor                                  {"fix":true} 按 papers/<id>/ 下的实际文件改库
 GET    /guide                                   项目说明（按数据实时渲染，只读）
 ```

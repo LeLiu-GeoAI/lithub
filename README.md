@@ -185,6 +185,7 @@ GET    /guide                                   项目说明（实时渲染）
 | `unrecorded_file` | 文件在，库里没记 | 补上记录 |
 | `missing_file` | 记录有、文件确实没了 | 只报告，不删记录 |
 | `orphan_dir` | 目录在，库里没有这篇文献 | 只报告，不删文件 |
+| `path_separators` | 文件能找到，但路径混用 `/` 和 `\` | 改写成同一个原生路径 |
 
 ```
 lithub doctor --project prj_xxx          # 只报告；有问题时退出码 2
@@ -262,5 +263,6 @@ cargo build --release   # 产物：target\release\lithub.exe
 
 ## 变更
 
+- **0.2.1** —— 修正 `doctor` 计数口径（修复模式下的 `fixed` 与 `issue_count` 现在一致，孤儿目录不再重复计数）；`--data-dir` 的分隔符统一为原生形式，`doctor` 新增 `path_separators` 判定，用于清理历史上混写 `/` 与 `\` 的路径。
 - **0.2.0** —— 一致性体检 `doctor`（CLI / HTTP / MCP / 管理页）；说明自动刷新：`attach`、写标注、改单篇后按数据重渲染 README（2 秒节流，命令退出前补齐）；`update-project` / `update-tag` 与 partial PATCH（可只改名字或只改说明）；CLI 补齐标签管理与列表筛选（`tags`、`new-tag`、`update-tag`、`tag-papers`、`--offset`、`--annotation` 等）；`pdf_path` 空串与 `NULL` 的判定统一。
 - **0.1.0** —— 首版：项目隔离、CLI / HTTP / MCP 三入口、说明由数据生成、检索记录 `search_runs`。

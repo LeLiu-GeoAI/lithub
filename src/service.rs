@@ -28,6 +28,10 @@ pub struct Hub {
 
 impl Hub {
     pub fn open(root: PathBuf) -> anyhow::Result<Self> {
+        // 统一分隔符：`--data-dir C:/x` 与 `C:\x` 若混用，join 出来的路径会写成
+        // `C:/x\projects\...`，虽然能用，但落库和展示都难看，也会让字符串比对失效。
+        #[cfg(windows)]
+        let root = PathBuf::from(root.to_string_lossy().replace('/', "\\"));
         let projects_dir = root.join("projects");
         storage::ensure_dir(&projects_dir)?;
         Ok(Self {
@@ -1590,6 +1594,43 @@ impl Hub {
         let mut fixed = 0usize;
         let mut known: HashSet<String> = HashSet::new();
 
+        // 所有判定都走这里，保证 issue_count / fixed / issues 三者口径一致：
+        // 修了才计 fixed，但无论修没修都要计 issue_count。
+        let mut record = |paper_id: &str,
+                          kind: &str,
+                          problem: &str,
+                          recorded: Option<&str>,
+                          expected: Option<String>,
+                          can_fix: bool|
+         -> AppResult<()> {
+            if fix && can_fix {
+                let column = artifact_field(kind)
+                    .ok_or_else(|| AppError::internal("未知产物类型"))?;
+                let target = expected
+                    .clone()
+                    .ok_or_else(|| AppError::internal("可修复项缺少实际路径"))?;
+                conn.execute(
+                    &format!("UPDATE papers SET {column} = ?2, updated_at = ?3 WHERE paper_id = ?1"),
+                    params![paper_id, target, now_ts()],
+                )?;
+                fixed += 1;
+            }
+            issue_count += 1;
+            if issues.len() < MAX_ISSUES {
+                issues.push(DoctorIssue {
+                    paper_id: Some(paper_id.to_string()),
+                    kind: kind.to_string(),
+                    problem: problem.to_string(),
+                    recorded: recorded.map(str::to_string),
+                    expected,
+                    fixed: fix && can_fix,
+                });
+            } else {
+                truncated = true;
+            }
+            Ok(())
+        };
+
         for (paper_id, pdf_path, md_path) in &rows {
             known.insert(paper_id.clone());
             let paper_dir = papers_dir.join(paper_id);
@@ -1601,6 +1642,21 @@ impl Hub {
                 let actual_ok = actual.is_file();
                 let recorded_ok = recorded.map(|p| Path::new(p).is_file()).unwrap_or(false);
                 if recorded_ok {
+                    // 文件能找到，只是分隔符混用（`C:/x\y`）：口径上不算坏，顺手规范成同一串。
+                    #[cfg(windows)]
+                    if let Some(p) = recorded {
+                        let native = actual.display().to_string();
+                        if *p != native && p.replace('/', "\\") == native {
+                            record(
+                                paper_id,
+                                kind,
+                                "path_separators",
+                                Some(p),
+                                Some(native),
+                                true,
+                            )?;
+                        }
+                    }
                     continue;
                 }
                 let (problem, can_fix) = match (recorded, actual_ok) {
@@ -1609,34 +1665,18 @@ impl Hub {
                     (None, true) => ("unrecorded_file", true),
                     (None, false) => continue,
                 };
-                let column = artifact_field(kind)
-                    .ok_or_else(|| AppError::internal("未知产物类型"))?;
-                if fix && can_fix {
-                    conn.execute(
-                        &format!(
-                            "UPDATE papers SET {column} = ?2, updated_at = ?3 WHERE paper_id = ?1"
-                        ),
-                        params![paper_id, actual.display().to_string(), now_ts()],
-                    )?;
-                    fixed += 1;
-                }
-                issue_count += 1;
-                if issues.len() < MAX_ISSUES {
-                    issues.push(DoctorIssue {
-                        paper_id: Some(paper_id.clone()),
-                        kind: kind.to_string(),
-                        problem: problem.to_string(),
-                        recorded: recorded.map(str::to_string),
-                        expected: if actual_ok {
-                            Some(actual.display().to_string())
-                        } else {
-                            None
-                        },
-                        fixed: fix && can_fix,
-                    });
-                } else {
-                    truncated = true;
-                }
+                record(
+                    paper_id,
+                    kind,
+                    problem,
+                    recorded,
+                    if actual_ok {
+                        Some(actual.display().to_string())
+                    } else {
+                        None
+                    },
+                    can_fix,
+                )?;
             }
         }
 
@@ -1650,20 +1690,14 @@ impl Hub {
                 if known.contains(&name) {
                     continue;
                 }
-                issue_count += 1;
-                issue_count += 1;
-                if issues.len() < MAX_ISSUES {
-                    issues.push(DoctorIssue {
-                        paper_id: Some(name),
-                        kind: "orphan_dir".to_string(),
-                        problem: "orphan_dir".to_string(),
-                        recorded: None,
-                        expected: Some(entry.path().display().to_string()),
-                        fixed: false,
-                    });
-                } else {
-                    truncated = true;
-                }
+                record(
+                    &name,
+                    "orphan_dir",
+                    "orphan_dir",
+                    None,
+                    Some(entry.path().display().to_string()),
+                    false,
+                )?;
             }
         }
 
