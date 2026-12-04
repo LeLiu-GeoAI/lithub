@@ -1,12 +1,54 @@
 # LitHub 文献总库
 
-> A local-first literature hub: one project = one folder = one SQLite database.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Rust](https://img.shields.io/badge/rust-1.80%2B-orange)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 
-LitHub 是给「文献流水线」用的数据底座。检索、下载、解析、打标、数值抽取都由外部脚本或 agent 完成，成果统一写回这里。它只负责存取——不排队、不调度、不判断"齐套"，只回答三个问题：
+**一个项目 = 一个文件夹 = 一个 SQLite 库。**
 
-1. **哪里有什么**：某个项目里有哪些文献、各自有没有 PDF / Markdown / 图片 / 标注；
-2. **哪里缺什么**：缺 PDF、缺解析、缺某个标注目的的文献分别是哪些；
-3. **这批文献是怎么来的**：做了哪些检索、命中多少、取回多少、每个子库装的是什么。
+把「检索 → 去重 → 筛选 → 下载 → 解析 → 打标 / 抽取」这条文献流水线的产物，收进一个可查询、可复现的本地库：谁下的、从哪来、缺什么、每篇为什么被纳入，都留在库里，而不是散落在 Excel、文件名和聊天记录里。
+
+CLI、HTTP 管理页、MCP 三种入口共用同一份实现：人可以直接看，agent 可以直接读写。
+
+## 30 秒上手
+
+```powershell
+git clone https://github.com/LeLiu-GeoAI/lithub.git
+cd lithub
+cargo build --release
+
+# 建库 + 起管理页
+.\target\release\lithub.exe --data-dir D:\LitHub new-project --name "我的文献库"
+.\target\release\lithub.exe --data-dir D:\LitHub serve --port 8765
+# 浏览器打开 http://127.0.0.1:8765/
+```
+
+没有 Node、没有 Docker、没有外部数据库——一个 6MB 的 exe，加一个文件夹。
+
+## 它解决什么
+
+| 问题 | 没有它的时候 | LitHub 的做法 |
+| --- | --- | --- |
+| 这批文献怎么来的 | 检索式记在便签里，命中数隔周就对不上 | `search_runs` 记库 / 检索式 / 日期 / 命中 / 取回，PRISMA 漏斗可从库里复现 |
+| 还缺哪些 PDF | `ls` 比对、Excel 打勾 | `overview` 直接给缺口，`--missing pdf` 列出待办 |
+| 同一篇文献多种标注 | 一个标签栏装不下，重跑互相覆盖 | 标注按 `kind` 分目的并存（`tag.relevance`、`screen.status`、`extract.dataset`），互不踩踏 |
+| 子库是什么 | 靠项目名猜 | 每个标签带 `note`，项目 README 自动渲染 |
+| agent 读写 | 没有 API，只能直接改数据库 | CLI / HTTP / MCP 三条路，都受同一份约束 |
+
+### 和 Zotero、和「一个文件夹 + Excel」
+
+| | Zotero | 文件夹 + Excel | LitHub |
+| --- | --- | --- | --- |
+| 条目管理、引用 | 强 | 无 | 够用（元数据 + DOI/arXiv） |
+| 检索过程留痕 | 弱 | 手工 | 一等记录 `search_runs` |
+| 缺口视图 | 靠插件 | 手工比对 | 内置 `overview` / `--missing` |
+| 多目的标注 | 标签只有一层 | 多列容易互相覆盖 | `annotations` 按 kind 并存，可注册 schema 校验 |
+| agent 直接读写 | 无 | 无 | CLI / HTTP / MCP |
+| 数据归属 | 库 + 附件目录 | 文件 | 每个项目一个 `project.db`，复制文件夹即备份 |
+
+Zotero 更适合「读文献、写引用」；LitHub 更适合「批量处理文献、把过程留成可审计的数据」。两者不冲突——文献的最终归宿仍然可以是 Zotero。
+
+**它不是**：文献阅读器、PDF 标注工具、下载器、解析器、模型推理框架。这些各用各的工具，LitHub 只负责把结果收好。
 
 ## 设计取舍
 
@@ -19,22 +61,7 @@ LitHub 是给「文献流水线」用的数据底座。检索、下载、解析�
 | 说明由数据生成，不是手写文档 | `README.md` 由 `description` + 标签 `note` + 实时统计渲染，永远和库内一致 |
 | 检索过程是一等记录 | `search_runs` 记库/检索式/日期/命中/取回，PRISMA 漏斗能从库里复现 |
 
-## 快速开始
-
-```powershell
-# 构建（Windows x64；Rust 1.75+）
-cargo build --release
-
-# 新建项目（description 建议一次写全：研究问题 / 检索过程 / 筛选口径 / 子库 / 已知缺口）
-.\target\release\lithub.exe --data-dir D:\LitHub new-project --name "城市-过敏 · 哮喘" --description "..."
-
-# 起 HTTP 服务 + 管理页
-.\target\release\lithub.exe --data-dir D:\LitHub serve --port 8765
-# 浏览器打开 http://127.0.0.1:8765/
-
-# 或者以 MCP（stdio）方式接入 agent
-.\target\release\lithub.exe --data-dir D:\LitHub mcp
-```
+## 数据目录
 
 数据目录优先级：`--data-dir` > 环境变量 `LITHUB_DATA_DIR` > `%LOCALAPPDATA%\LitHub`。不同数据目录 = 完全不同的库。
 
@@ -152,18 +179,17 @@ GET    /guide                                   项目说明（实时渲染）
 
 ## Agent Skill
 
-`skills/lithub/SKILL.md` 是给 agent 用的技能说明，覆盖：先写说明再入库、标签 `note` 模板、检索 vs 纳入四层、推荐工作流、说明质量检查清单、反模式、CLI/HTTP 速查。
+`skills/lithub/SKILL.md` 是给 agent 用的技能说明，覆盖：先写说明再入库、标签 `note` 模板、检索 vs 纳入四层、推荐工作流、说明质量检查清单、反模式、CLI/HTTP 速查。**这是 skill 的唯一真源。**
 
 安装到 WorkBuddy / Trae 的技能目录：
 
 ```powershell
-# 构建并把二进制 + SKILL.md 一起装进技能目录
 .\scripts\install-skill.ps1 -Target "$env:USERPROFILE\.skills-manager\skills\lithub"
 ```
 
 脚本做三件事：`cargo build --release` → 复制 `lithub.exe` 到 `<target>\bin\` → 复制 `SKILL.md` 到 `<target>\`。
 
-## 目录结构
+## 仓库结构
 
 ```
 lithub/
@@ -178,17 +204,29 @@ lithub/
   web/
     index.html    管理页（单文件，无构建）
     project-guide.md  说明模板
-  skills/lithub/SKILL.md  agent 技能
+  skills/lithub/SKILL.md   agent 技能
   scripts/install-skill.ps1
 ```
 
+## 构建
+
+需要 Rust 1.80+（edition 2021，axum 0.8）。`rusqlite` 开了 `bundled`，不需要系统装 SQLite。
+
+```powershell
+cargo build --release   # 产物：target\release\lithub.exe
+```
+
+目前没有单元测试，验证路径是 `new-project` → `import` → `attach` → `GET /guide` 走一遍，再加 `cargo clippy`。
+
 ## 已知限制
 
-- 只提供 Windows x64 预编译二进制；其他平台自行 `cargo build --release`。
+- 只提供 Windows x64 构建；其他平台自行 `cargo build --release`（Linux / macOS 应可直接编译）。
 - 没有内置全文检索：`--q` 是标题/摘要的 `LIKE` 匹配，向量检索与 PDF 全文搜索留给下游。
-- 没有并发写入保护之外的协作机制：同一数据库多进程写会靠 SQLite 的 WAL + busy_timeout 排队，不适合多人同时编辑。
+- 没有多人协作机制：同一数据库多进程写靠 SQLite 的 WAL + `busy_timeout` 排队。管理页没有鉴权，只应绑在 `127.0.0.1`。
 - 迁移过的老库可能残留指向旧路径的 `pdf_path` / `md_path`，以 `papers/<id>/source.pdf` 实际落盘为准。
 
 ## 许可
 
-代码未附许可文件，默认保留所有权利；需要开源协议时再补 `LICENSE`。
+[MIT](LICENSE) © 2026 Le Liu。
+
+欢迎 issue 和 PR。提功能前建议先开 issue 说清使用场景——这个库的设计原则是「少做决定、多留证据」，加功能时也在守这条线。
