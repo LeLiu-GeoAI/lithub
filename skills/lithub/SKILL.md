@@ -53,17 +53,19 @@ LitHub 是**只负责存取**的文献管理库：不排队、不调度、不判
 }
 ```
 
-之后可直接调用 18 个工具：
+之后可直接调用 22 个工具：
 
 | 用途 | 工具 |
 | --- | --- |
-| 项目 | `hub_projects`、`hub_create_project` |
+| 项目 | `hub_projects`、`hub_create_project`、`hub_update_project` |
+| 说明 | `hub_guide` |
 | 概览 / 缺口 | `hub_overview`、`hub_find_papers` |
 | 单篇 | `hub_paper`、`hub_read_markdown`、`hub_file_path`、`hub_images` |
 | 写入 | `hub_import`、`hub_write_annotation`、`hub_attach`、`hub_attach_image` |
 | 标注目的 | `hub_annotations` |
 | 检索记录 | `hub_search_runs`、`hub_add_search_run` |
-| 标签 | `hub_tags`、`hub_create_tag`、`hub_assign_tags` |
+| 标签 | `hub_tags`、`hub_create_tag`、`hub_update_tag`、`hub_assign_tags` |
+| 体检 | `hub_doctor` |
 
 ### 2. HTTP + 管理页
 
@@ -112,12 +114,21 @@ bin\lithub.exe --data-dir <数据目录> serve --port 8765
 边界：不混入队列/横断面；不混入综述与 Meta。
 ```
 
-### 3）说明会随数据重生成
+### 3）说明随数据重生成，改说明就改字段
 
-- 改项目说明：`PATCH /api/v1/projects/{pid}`，body `{"name": "...", "description": "..."}`（`name` 必填，可传原值）。
-- 改标签说明：`PATCH /api/v1/projects/{pid}/categories/{cid}`，body `{"name": "...", "note": "..."}`。
-- 重建 README：`GET /api/v1/projects/{pid}/guide`（每次都会按当前数据重新渲染）。
-- `README.md` 仍设只读，**不要手改**；手改会在下次 `GET /guide` 时被覆盖。
+| 要做的事 | MCP | HTTP | CLI |
+| --- | --- | --- | --- |
+| 读当前说明 | `hub_guide` | `GET /guide` | `guide --project` |
+| 改总库说明 | `hub_update_project` 的 `description` | `PATCH /projects/{pid}` | `update-project --description` |
+| 改子库说明 | `hub_update_tag` 的 `note` | `PATCH /categories/{cid}` | `update-tag --note` |
+
+- 三个入口都支持**只改一个字段**：`{"description": "..."}` 或 `{"note": "..."}`，不必回传原名字；两个字段都给空会返回 `400 EMPTY_PATCH`。
+- 写回后 README 立即重建：`attach`、写标注、改单篇、标签增删改、导入、分配标签都会触发（高频写入 2 秒节流，CLI 退出前补齐；需要立即可见就读一次 `hub_guide`）。
+- `README.md` 是**生成物**、设为只读：不要手改，手改会在下次渲染时被覆盖。看到 README 内容不对，去改 `description` / `note`，不要编辑文件。
+
+### 4）先读说明再动手
+
+开工前先 `hub_guide`：里面已经有研究问题、检索过程、每个子库的 note、来源构成和检索记录。**不要靠项目名猜子库装什么，也不要凭印象写检索数字**——数字只能来自 `hub_search_runs` 或 `hub_overview`。
 
 ## 检索到的文献 vs 最终纳入的文献：必须分开
 
@@ -149,7 +160,8 @@ bin\lithub.exe --data-dir <数据目录> serve --port 8765
 
 ## 推荐工作流
 
-1. `hub_projects` 取 `project_id`；没有就 `hub_create_project`，**同时写 `description`**。
+0. `hub_projects` 取 `project_id`；已有项目先 `hub_guide` 读一遍说明，再决定改什么。
+1. 没有项目就 `hub_create_project`，**同时写 `description`**。
 2. 每跑一条检索式，`hub_add_search_run` 记一条（库、检索式、日期、命中、取回）。
 3. `hub_import` 导入候选池；`source` 写清批次，例如 `search: PubMed s03 / 2026-11-28`。
 4. 逐篇筛选，`hub_write_annotation` 写 `screen.status` / `screen.reason` / `screen.stage`。
@@ -174,7 +186,8 @@ bin\lithub.exe --data-dir <数据目录> serve --port 8765
 - 把检索批次当标签用，或者把 16 个检索集和 8 个纳入子库混成一个数字。
 - 只导入纳入集，却在方法学里引用“检索命中 27,257”，库内无法复现。
 - 把综述和原始研究混在同一个子库，Meta 时再手工剔除。
-- 手改 `README.md`；它由数据生成，下次 `GET /guide` 会被覆盖。
+- 手改 `README.md`；它由数据生成，下次渲染会被覆盖，改 `description` / `note`。
+- 直接 `SELECT`/`UPDATE` 数据库判断「有没有 PDF」：`pdf_path` 可能是迁移前的旧路径，先 `hub_doctor` 体检。
 
 ## CLI 速查
 
@@ -184,12 +197,23 @@ $D = "<数据目录>"
 
 & $H --data-dir $D projects
 & $H --data-dir $D new-project --name "我的文献库" --description "研究问题/检索过程/筛选口径/子库/缺口"
+& $H --data-dir $D update-project --project prj_xxx --description "改后的总库说明"
 & $H --data-dir $D overview   --project prj_xxx
 & $H --data-dir $D papers     --project prj_xxx --missing pdf --limit 20
 & $H --data-dir $D papers     --project prj_xxx --venue USENIX --year-from 2020
 & $H --data-dir $D paper      --project prj_xxx <paper_id>
 & $H --data-dir $D annotations --project prj_xxx
 & $H --data-dir $D guide      --project prj_xxx
+
+# 标签（子库）：--tag 可写 ID 或名字
+& $H --data-dir $D tags        --project prj_xxx
+& $H --data-dir $D new-tag     --project prj_xxx --name "01_急性效应" --note "装什么/对应/用途/边界"
+& $H --data-dir $D update-tag  --project prj_xxx --tag "01_急性效应" --note "改后的子库说明"
+& $H --data-dir $D tag-papers  --project prj_xxx --tag "01_急性效应" --papers id1,id2 [--mode add|remove|set]
+
+# 一致性体检：记录与磁盘对不上时（老库迁移、手工拷文件）
+& $H --data-dir $D doctor      --project prj_xxx          # 只报告，有问题退出码 2
+& $H --data-dir $D doctor      --project prj_xxx --fix    # 按 papers/<id>/ 下的实际文件改库
 
 # 检索记录
 & $H --data-dir $D search-runs --project prj_xxx
@@ -234,7 +258,10 @@ GET/POST /search-runs                           检索记录（库/检索式/日
 DELETE /search-runs/{rid}
 GET    /schemas                                 每种标注目的的可选字段约定
 POST   /schemas
-PATCH  /projects/{pid}                          {"name":"...","description":"..."}
+PATCH  /projects/{pid}                          {"name":"...","description":"..."}  可只给一个
+PATCH  /categories/{cid}                        {"name":"...","note":"..."}          可只给一个
+GET    /doctor                                  一致性体检（只读）：stale_path / unrecorded_file / missing_file / orphan_dir
+POST   /doctor                                  {"fix":true} 按 papers/<id>/ 下的实际文件改库
 GET    /guide                                   项目说明（按数据实时渲染，只读）
 ```
 
@@ -260,5 +287,6 @@ GET    /guide                                   项目说明（按数据实时�
 - 数据目录默认 `%LOCALAPPDATA%\LitHub`，可用 `--data-dir` 或 `LITHUB_DATA_DIR` 指定；不同数据目录 = 完全不同的库
 - 不要直接改 `project.db` 或手写 `papers/` 下的文件，统一走 CLI / HTTP / MCP
 - 项目 `README.md` 由数据生成并设为只读；**改 `description` / 标签 `note`，不要手改 README**。`GET /guide` 每次重渲染
+- 库和磁盘对不上（路径指向旧目录、文件在但没记录）时先 `hub_doctor`，确认后再 `fix`；它只改库里的路径，不动文件
 - `DELETE /projects/{pid}` 会把整个文件夹移到 `data/_trash/`，不会立刻销毁
 - 删除文献会删掉它的 `paper` 目录（含 PDF / Markdown / images），不可恢复

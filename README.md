@@ -105,13 +105,19 @@ Zotero 更适合「读文献、写引用」；LitHub 更适合「批量处理文
 | `mcp` | MCP stdio 服务 |
 | `projects` | 列出全部项目 |
 | `new-project --name --description` | 新建项目 |
+| `update-project --project [--name] [--description]` | 改项目名 / 改总库说明（可只给一个） |
 | `overview --project` | 概览与缺口统计 |
-| `papers --project [--q --category --missing --has --limit]` | 文献列表 |
+| `papers --project [--q --category --missing --has --annotation --missing-annotation --uncategorized --partial --venue --year-from --year-to --order --limit --offset]` | 文献列表 |
 | `paper --project <id> [--markdown]` | 单篇详情 |
 | `import --project --file [--source --category --overwrite]` | 导入检索结果（JSON 数组或 `{items:[...]}`） |
 | `attach --project <id> --kind pdf\|markdown\|image\|<kind> --file` | 写回产物与标注 |
 | `schema --project --file` | 注册标注字段约定 |
 | `annotations --project` | 项目里出现过的标注目的与篇数 |
+| `tags --project` | 标签（子库）列表：篇数与说明 |
+| `new-tag --project --name [--note]` | 新建标签 |
+| `update-tag --project --tag [--name] [--note]` | 改标签名 / 改子库说明（`--tag` 可写 ID 或名字） |
+| `tag-papers --project --tag --papers id1,id2 [--mode add\|remove\|set]` | 给文献打 / 去标签 |
+| `doctor --project [--fix]` | 一致性体检：库里的路径与磁盘对不上时列出来，`--fix` 顺手改库 |
 | `guide --project` | 打印项目说明（按当前数据重新渲染） |
 | `search-runs --project` / `add-search-run --project --name --database --query --executed-at --hits --retrieved --note` | 检索记录 |
 
@@ -132,7 +138,10 @@ POST   /import                                  {"source":"...","items":[...]}
 GET    /annotations ；GET/POST /categories ；PATCH /categories/{cid}
 GET/POST /search-runs ；DELETE /search-runs/{rid}
 GET/POST /schemas
-PATCH  /projects/{pid}                          {"name":"...","description":"..."}
+PATCH  /projects/{pid}                          {"name": "...", "description": "..."}  两者可只给一个
+PATCH  /categories/{cid}                        {"name": "...", "note": "..."}         两者可只给一个
+GET    /doctor                                  一致性体检（只读）
+POST   /doctor                                  {"fix": true} 按 papers/<id>/ 下的实际文件改库
 GET    /guide                                   项目说明（实时渲染）
 ```
 
@@ -151,7 +160,7 @@ GET    /guide                                   项目说明（实时渲染）
 }
 ```
 
-18 个工具：`hub_projects`、`hub_create_project`、`hub_overview`、`hub_find_papers`、`hub_paper`、`hub_read_markdown`、`hub_file_path`、`hub_images`、`hub_import`、`hub_write_annotation`、`hub_attach`、`hub_attach_image`、`hub_annotations`、`hub_search_runs`、`hub_add_search_run`、`hub_tags`、`hub_create_tag`、`hub_assign_tags`。
+22 个工具：`hub_projects`、`hub_create_project`、`hub_update_project`、`hub_overview`、`hub_guide`、`hub_doctor`、`hub_find_papers`、`hub_paper`、`hub_read_markdown`、`hub_file_path`、`hub_images`、`hub_import`、`hub_write_annotation`、`hub_attach`、`hub_attach_image`、`hub_annotations`、`hub_search_runs`、`hub_add_search_run`、`hub_tags`、`hub_create_tag`、`hub_update_tag`、`hub_assign_tags`。
 
 ## 项目说明是数据，不是文档
 
@@ -163,6 +172,26 @@ GET    /guide                                   项目说明（实时渲染）
 - `papers.source` 分布、`annotations` 分布、`search_runs` 检索表。
 
 触发重建的时机：项目创建/改名、标签增删改、导入文献、分配标签；`GET /guide` 每次都按当前数据重渲染。文件仍设为只读，**改说明请改 `description` / `note`，不要手改 README**（下次渲染会被覆盖）。
+
+## 库和磁盘对不上时
+
+老项目常见两种烂账：路径记的是迁移前的 `D:\old\...`，文件其实好端端躺在 `papers/<id>/`；或者文件在、库里没记（手工拷贝、解析中断）。这类问题最坑的地方是：按记录判断「有没有 PDF」会误报，而文件本身是好的。
+
+`doctor` 只做一件事——把「记录」和「磁盘」对齐：
+
+| 判定 | 含义 | `--fix` 会做什么 |
+| --- | --- | --- |
+| `stale_path` | 记录的文件不存在，但 `papers/<id>/` 下有 | 把记录改成实际路径 |
+| `unrecorded_file` | 文件在，库里没记 | 补上记录 |
+| `missing_file` | 记录有、文件确实没了 | 只报告，不删记录 |
+| `orphan_dir` | 目录在，库里没有这篇文献 | 只报告，不删文件 |
+
+```
+lithub doctor --project prj_xxx          # 只报告；有问题时退出码 2
+lithub doctor --project prj_xxx --fix    # 按 papers/<id>/ 下的实际文件改库
+```
+
+HTTP 用 `GET /doctor` / `POST /doctor {"fix":true}`，管理页侧栏有「一致性体检」，MCP 是 `hub_doctor`。它永远不动文件内容，只改数据库里的路径记录。
 
 ## 检索到的文献 ≠ 最终纳入的文献
 
@@ -198,7 +227,7 @@ lithub/
     cli.rs        clap 命令
     db.rs         建表与连接（每项目一个库）
     guide.rs      项目说明渲染
-    mcp.rs        MCP stdio 服务与 18 个工具
+    mcp.rs        MCP stdio 服务与 22 个工具
     model.rs      请求/响应结构
     service.rs    全部业务逻辑（Hub）
   web/
@@ -223,10 +252,15 @@ cargo build --release   # 产物：target\release\lithub.exe
 - 只提供 Windows x64 构建；其他平台自行 `cargo build --release`（Linux / macOS 应可直接编译）。
 - 没有内置全文检索：`--q` 是标题/摘要的 `LIKE` 匹配，向量检索与 PDF 全文搜索留给下游。
 - 没有多人协作机制：同一数据库多进程写靠 SQLite 的 WAL + `busy_timeout` 排队。管理页没有鉴权，只应绑在 `127.0.0.1`。
-- 迁移过的老库可能残留指向旧路径的 `pdf_path` / `md_path`，以 `papers/<id>/source.pdf` 实际落盘为准。
+- 迁移过的老库可能残留指向旧路径的 `pdf_path` / `md_path`：先跑一次 `doctor --fix` 把记录对齐，别按字符串判断文件是否存在。
 
 ## 许可
 
 [MIT](LICENSE) © 2026 Le Liu。
 
 欢迎 issue 和 PR。提功能前建议先开 issue 说清使用场景——这个库的设计原则是「少做决定、多留证据」，加功能时也在守这条线。
+
+## 变更
+
+- **0.2.0** —— 一致性体检 `doctor`（CLI / HTTP / MCP / 管理页）；说明自动刷新：`attach`、写标注、改单篇后按数据重渲染 README（2 秒节流，命令退出前补齐）；`update-project` / `update-tag` 与 partial PATCH（可只改名字或只改说明）；CLI 补齐标签管理与列表筛选（`tags`、`new-tag`、`update-tag`、`tag-papers`、`--offset`、`--annotation` 等）；`pdf_path` 空串与 `NULL` 的判定统一。
+- **0.1.0** —— 首版：项目隔离、CLI / HTTP / MCP 三入口、说明由数据生成、检索记录 `search_runs`。

@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -21,6 +22,8 @@ pub struct Hub {
     pub root: PathBuf,
     projects_dir: PathBuf,
     cache: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    /// 高频写入（attach / 标注）时给说明重建节流，避免每条都重渲染一遍 README
+    guide_at: Mutex<HashMap<String, Instant>>,
 }
 
 impl Hub {
@@ -31,6 +34,7 @@ impl Hub {
             root,
             projects_dir,
             cache: Mutex::new(HashMap::new()),
+            guide_at: Mutex::new(HashMap::new()),
         })
     }
 
@@ -185,16 +189,26 @@ impl Hub {
         })
     }
 
-    pub fn update_project(&self, pid: &str, req: RenameRequest) -> AppResult<Value> {
-        let name = req.name.trim().to_string();
-        if name.is_empty() {
-            return Err(AppError::bad_request("EMPTY_NAME", "项目名不能为空"));
+    /// 改项目名 / 改说明。两者都可单独给；都不给就是空请求。
+    pub fn update_project(&self, pid: &str, req: UpdateProjectRequest) -> AppResult<Value> {
+        let name = match req.name.as_deref().map(str::trim) {
+            Some("") => {
+                return Err(AppError::bad_request("EMPTY_NAME", "项目名不能为空"))
+            }
+            Some(n) => Some(n.to_string()),
+            None => None,
+        };
+        if name.is_none() && req.description.is_none() {
+            return Err(AppError::bad_request(
+                "EMPTY_PATCH",
+                "name 与 description 至少给一个",
+            ));
         }
         let dir = self.project_dir(pid)?;
         let conn_arc = self.conn(pid)?;
         let conn = Self::lock(&conn_arc);
         let n = conn.execute(
-            "UPDATE project SET name = ?2, description = COALESCE(?3, description)
+            "UPDATE project SET name = COALESCE(?2, name), description = COALESCE(?3, description)
               WHERE project_id = ?1",
             params![pid, name, req.description],
         )?;
@@ -202,8 +216,13 @@ impl Hub {
             return Err(AppError::not_found("PROJECT_NOT_FOUND", "项目不存在"));
         }
         self.write_guide(&dir, pid, &conn)?;
+        let current: String = conn.query_row(
+            "SELECT name FROM project WHERE project_id = ?1",
+            [pid],
+            |r| r.get(0),
+        )?;
         drop(conn);
-        Ok(json!({ "project_id": pid, "name": name }))
+        Ok(json!({ "project_id": pid, "name": current }))
     }
 
     pub fn delete_project(&self, pid: &str) -> AppResult<Value> {
@@ -240,6 +259,8 @@ impl Hub {
         })
     }
 
+    // README 用「只读」表达它是生成物：想改内容就去改 description / note。
+    #[allow(clippy::permissions_set_readonly_false)]
     fn write_guide(&self, dir: &Path, pid: &str, conn: &Connection) -> AppResult<()> {
         let data = Self::collect_guide_data(pid, conn)?;
         let path = dir.join(guide::FILE_NAME);
@@ -252,7 +273,36 @@ impl Hub {
         let mut perms = fs::metadata(&path).map_err(AppError::internal)?.permissions();
         perms.set_readonly(true);
         fs::set_permissions(&path, perms).map_err(AppError::internal)?;
+        self.guide_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(pid.to_string(), Instant::now());
         Ok(())
+    }
+
+    /// 高频写入路径（attach / 标注 / 单篇修改）用它刷新说明：
+    /// 同一项目 2 秒内只重渲染一次；失败只记日志——说明刷新不该让写回失败。
+    /// 需要立即可见时用 `project_guide`（`GET /guide`），它总是重渲染。
+    fn refresh_guide(&self, pid: &str, conn: &Connection) {
+        const MIN_INTERVAL: Duration = Duration::from_secs(2);
+        {
+            let guard = self.guide_at.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(last) = guard.get(pid) {
+                if last.elapsed() < MIN_INTERVAL {
+                    return;
+                }
+            }
+        }
+        let dir = match self.project_dir(pid) {
+            Ok(dir) => dir,
+            Err(e) => {
+                tracing::warn!("刷新项目说明失败（{pid}）：{e}");
+                return;
+            }
+        };
+        if let Err(e) = self.write_guide(&dir, pid, conn) {
+            tracing::warn!("刷新项目说明失败（{pid}）：{e}");
+        }
     }
 
     /// 说明是数据，不是模板：README 的每一节都从库里现查。
@@ -688,7 +738,7 @@ impl Hub {
                     format!("missing 只能是 pdf / markdown，收到 {raw}"),
                 )
             })?;
-            clauses.push(format!("{kind} IS NULL"));
+            clauses.push(format!("IFNULL({kind}, '') = ''"));
         }
         if let Some(raw) = q.has.as_deref().filter(|s| !s.is_empty()) {
             let kind = artifact_column(raw).ok_or_else(|| {
@@ -697,7 +747,7 @@ impl Hub {
                     format!("has 只能是 pdf / markdown，收到 {raw}"),
                 )
             })?;
-            clauses.push(format!("{kind} IS NOT NULL"));
+            clauses.push(format!("IFNULL({kind}, '') <> ''"));
         }
         if let Some(kind) = q
             .missing_annotation
@@ -952,6 +1002,7 @@ impl Hub {
             if n == 0 {
                 return Err(AppError::not_found("PAPER_NOT_FOUND", "文献不存在"));
             }
+            self.refresh_guide(pid, &conn);
         }
         self.get_paper(pid, paper_id, 12_000)
     }
@@ -974,6 +1025,7 @@ impl Hub {
             tx.execute("DELETE FROM annotations WHERE paper_id = ?1", [paper_id])?;
             tx.execute("DELETE FROM papers WHERE paper_id = ?1", [paper_id])?;
             tx.commit()?;
+            self.refresh_guide(pid, &conn);
         }
         let dir = self.project_dir(pid)?.join("papers").join(paper_id);
         storage::remove_dir_all_if_exists(&dir).ok();
@@ -1040,6 +1092,7 @@ impl Hub {
             "UPDATE papers SET updated_at = ?2 WHERE paper_id = ?1",
             params![paper_id, now],
         )?;
+        self.refresh_guide(pid, &conn);
         Ok(WriteValuesResponse {
             paper_id: paper_id.to_string(),
             kind,
@@ -1078,6 +1131,7 @@ impl Hub {
             params![paper_id, dest.display().to_string(), now_ts()],
         )?;
         let missing = missing_for(&conn, paper_id)?;
+        self.refresh_guide(pid, &conn);
         Ok(AttachResponse {
             paper_id: paper_id.to_string(),
             kind: "pdf".to_string(),
@@ -1130,6 +1184,7 @@ impl Hub {
             ],
         )?;
         let missing = missing_for(&conn, paper_id)?;
+        self.refresh_guide(pid, &conn);
         Ok(AttachResponse {
             paper_id: paper_id.to_string(),
             kind: "markdown".to_string(),
@@ -1304,20 +1359,44 @@ impl Hub {
         })
     }
 
+    /// 改标签名 / 改说明。两者都可单独给。
     pub fn update_category(
         &self,
         pid: &str,
         category_id: &str,
-        req: RenameRequest,
+        req: UpdateCategoryRequest,
     ) -> AppResult<Value> {
-        let name = req.name.trim();
-        if name.is_empty() {
-            return Err(AppError::bad_request("EMPTY_NAME", "标签名不能为空"));
+        let name = match req.name.as_deref().map(str::trim) {
+            Some("") => {
+                return Err(AppError::bad_request("EMPTY_NAME", "标签名不能为空"))
+            }
+            Some(n) => Some(n.to_string()),
+            None => None,
+        };
+        if name.is_none() && req.note.is_none() {
+            return Err(AppError::bad_request(
+                "EMPTY_PATCH",
+                "name 与 note 至少给一个",
+            ));
         }
         let conn_arc = self.conn(pid)?;
         let conn = Self::lock(&conn_arc);
+        if let Some(new_name) = name.as_deref() {
+            let dup: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM categories WHERE name = ?1 AND category_id <> ?2",
+                params![new_name, category_id],
+                |r| r.get(0),
+            )?;
+            if dup > 0 {
+                return Err(AppError::bad_request(
+                    "CATEGORY_EXISTS",
+                    format!("已经有同名标签: {new_name}"),
+                ));
+            }
+        }
         let n = conn.execute(
-            "UPDATE categories SET name = ?2, note = COALESCE(?3, note) WHERE category_id = ?1",
+            "UPDATE categories SET name = COALESCE(?2, name), note = COALESCE(?3, note)
+              WHERE category_id = ?1",
             params![category_id, name, req.note],
         )?;
         if n == 0 {
@@ -1325,7 +1404,12 @@ impl Hub {
         }
         let dir = self.project_dir(pid)?;
         self.write_guide(&dir, pid, &conn)?;
-        Ok(json!({ "category_id": category_id, "name": name }))
+        let current: String = conn.query_row(
+            "SELECT name FROM categories WHERE category_id = ?1",
+            [category_id],
+            |r| r.get(0),
+        )?;
+        Ok(json!({ "category_id": category_id, "name": current }))
     }
 
     pub fn delete_category(&self, pid: &str, category_id: &str) -> AppResult<Value> {
@@ -1428,8 +1512,9 @@ impl Hub {
         let conn_arc = self.conn(pid)?;
         let conn = Self::lock(&conn_arc);
         let (total, archived, with_pdf, parsed): (i64, i64, i64, i64) = conn.query_row(
-            "SELECT COUNT(*), SUM(archived = 1), SUM(pdf_path IS NOT NULL),
-                    SUM(md_path IS NOT NULL)
+            "SELECT COUNT(*), SUM(archived = 1),
+                    SUM(pdf_path IS NOT NULL AND pdf_path <> ''),
+                    SUM(md_path IS NOT NULL AND md_path <> '')
                FROM papers",
             [],
             |r| {
@@ -1475,6 +1560,125 @@ impl Hub {
         })
     }
 
+    /// 一致性体检：库里记的路径与磁盘实际文件对不上时列出来，`fix=true` 顺手把库改对。
+    /// 只修「能让记录与磁盘一致」的情况；文件确实不存在只报告，不删记录、不删文件。
+    pub fn doctor(&self, pid: &str, fix: bool) -> AppResult<DoctorResponse> {
+        const MAX_ISSUES: usize = 200;
+        let dir = self.project_dir(pid)?;
+        let papers_dir = dir.join("papers");
+        let conn_arc = self.conn(pid)?;
+        let conn = Self::lock(&conn_arc);
+
+        let rows = {
+            let mut stmt =
+                conn.prepare("SELECT paper_id, pdf_path, md_path FROM papers ORDER BY paper_id")?;
+            let collected = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            collected
+        };
+
+        let mut issues: Vec<DoctorIssue> = Vec::new();
+        let mut issue_count = 0usize;
+        let mut truncated = false;
+        let mut fixed = 0usize;
+        let mut known: HashSet<String> = HashSet::new();
+
+        for (paper_id, pdf_path, md_path) in &rows {
+            known.insert(paper_id.clone());
+            let paper_dir = papers_dir.join(paper_id);
+            for (kind, recorded, file) in [
+                ("pdf", pdf_path.as_deref(), "source.pdf"),
+                ("markdown", md_path.as_deref(), "content.md"),
+            ] {
+                let actual = paper_dir.join(file);
+                let actual_ok = actual.is_file();
+                let recorded_ok = recorded.map(|p| Path::new(p).is_file()).unwrap_or(false);
+                if recorded_ok {
+                    continue;
+                }
+                let (problem, can_fix) = match (recorded, actual_ok) {
+                    (Some(_), true) => ("stale_path", true),
+                    (Some(_), false) => ("missing_file", false),
+                    (None, true) => ("unrecorded_file", true),
+                    (None, false) => continue,
+                };
+                let column = artifact_field(kind)
+                    .ok_or_else(|| AppError::internal("未知产物类型"))?;
+                if fix && can_fix {
+                    conn.execute(
+                        &format!(
+                            "UPDATE papers SET {column} = ?2, updated_at = ?3 WHERE paper_id = ?1"
+                        ),
+                        params![paper_id, actual.display().to_string(), now_ts()],
+                    )?;
+                    fixed += 1;
+                }
+                issue_count += 1;
+                if issues.len() < MAX_ISSUES {
+                    issues.push(DoctorIssue {
+                        paper_id: Some(paper_id.clone()),
+                        kind: kind.to_string(),
+                        problem: problem.to_string(),
+                        recorded: recorded.map(str::to_string),
+                        expected: if actual_ok {
+                            Some(actual.display().to_string())
+                        } else {
+                            None
+                        },
+                        fixed: fix && can_fix,
+                    });
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+
+        // 目录在、库里没有对应文献：多半是导入失败或手工拷贝的残留，只报告不动手。
+        if let Ok(entries) = fs::read_dir(&papers_dir) {
+            for entry in entries.flatten() {
+                if !entry.path().is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if known.contains(&name) {
+                    continue;
+                }
+                issue_count += 1;
+                issue_count += 1;
+                if issues.len() < MAX_ISSUES {
+                    issues.push(DoctorIssue {
+                        paper_id: Some(name),
+                        kind: "orphan_dir".to_string(),
+                        problem: "orphan_dir".to_string(),
+                        recorded: None,
+                        expected: Some(entry.path().display().to_string()),
+                        fixed: false,
+                    });
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+
+        let ok = issues.iter().all(|i| i.fixed);
+        Ok(DoctorResponse {
+            project_id: pid.to_string(),
+            papers: rows.len() as i64,
+            issue_count,
+            issues,
+            truncated,
+            fixed,
+            ok,
+        })
+    }
+
     /// 项目里出现过的标注目的（含已注册 schema 但还没写过的）。
     pub fn list_annotation_kinds(&self, pid: &str) -> AppResult<AnnotationKindsResponse> {
         let conn_arc = self.conn(pid)?;
@@ -1491,7 +1695,8 @@ impl Hub {
 
 fn project_counts(conn: &Connection) -> AppResult<(i64, i64, MissingCounts)> {
     let (total, with_pdf, parsed): (i64, i64, i64) = conn.query_row(
-        "SELECT COUNT(*), SUM(pdf_path IS NOT NULL), SUM(md_path IS NOT NULL) FROM papers",
+        "SELECT COUNT(*), SUM(pdf_path IS NOT NULL AND pdf_path <> ''),
+                SUM(md_path IS NOT NULL AND md_path <> '') FROM papers",
         [],
         |r| {
             let opt = |i: usize| r.get::<_, Option<i64>>(i).map(|v| v.unwrap_or(0));
@@ -1647,6 +1852,15 @@ fn artifact_column(kind: &str) -> Option<&'static str> {
     match kind.trim().to_ascii_lowercase().as_str() {
         "pdf" | "download" => Some("p.pdf_path"),
         "markdown" | "md" | "parse" => Some("p.md_path"),
+        _ => None,
+    }
+}
+
+/// 不带表别名的列名，供 UPDATE 使用。
+fn artifact_field(kind: &str) -> Option<&'static str> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "pdf" | "download" => Some("pdf_path"),
+        "markdown" | "md" | "parse" => Some("md_path"),
         _ => None,
     }
 }

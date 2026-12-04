@@ -23,10 +23,14 @@ LitHub 是本地文献总库，一个项目 = 一个文件夹 = 一个数据库�
 
 约定：
 - 所有工具都要 project（项目 ID，先调 hub_projects 拿）。
+- 动手前先 hub_guide 读项目说明：总库说明、每个子库的 note、检索记录都在里面，别靠猜。
+- 说明是数据不是文档：改总库说明用 hub_update_project 的 description，改子库说明用 hub_update_tag 的 note；不要手改 README，它会被重渲染覆盖。
+- 每个子库（标签）必须有 note：装什么、对应哪条检索集或 purpose、用途、不装什么。
 - 标注 kind 只用小写字母、数字和 . _ -，例如 tag.relevance。
 - 大文件（PDF、Markdown、图片）用本地路径传参，不要把内容塞进 JSON。
 - Markdown 里的 images/xxx 用 hub_attach_image 逐个上传，文件名保持一致。
 - 写某个 kind 前先看 hub_annotations 是否已有同 kind 的 schema。
+- 怀疑库和磁盘对不上（迁移过、手工拷过文件）时先跑 hub_doctor 体检，fix=true 会按 papers/<id>/ 下的实际文件改库。
 ";
 
 pub fn serve(hub: &Hub) -> anyhow::Result<()> {
@@ -142,6 +146,35 @@ fn tool_defs() -> Vec<Value> {
             "hub_overview",
             "项目的全局概览：总数、有标注/有 PDF/已解析、缺 PDF/解析多少、每种标注已有多少篇。",
             obj(json!({"project": {"type": "string"}}), &["project"]),
+        ),
+        tool(
+            "hub_update_project",
+            "改项目名 / 改说明（description），只给一个字段也行。说明是数据：改完 README 会按新说明重渲染，所以写说明就改它，不要去手改 README。",
+            obj(
+                json!({
+                    "project": {"type": "string"},
+                    "name": {"type": "string", "description": "新项目名，可省略"},
+                    "description": {"type": "string",
+                                    "description": "新的总库说明：研究问题 / 检索过程 / 筛选口径 / 子库含义 / 已知缺口"}
+                }),
+                &["project"],
+            ),
+        ),
+        tool(
+            "hub_guide",
+            "读项目说明（与 README 同源）：总库说明、每个子库的 note、实时统计、来源构成、检索记录。动手前先读，别靠猜。",
+            obj(json!({"project": {"type": "string"}}), &["project"]),
+        ),
+        tool(
+            "hub_doctor",
+            "一致性体检：列出库里记的 PDF / Markdown 路径与磁盘实际文件不符的文献（stale_path / unrecorded_file / missing_file），以及没有对应文献的残留目录。fix=true 时按 papers/<id>/ 下的实际文件改写库记录；找不到文件的只报告不删。",
+            obj(
+                json!({
+                    "project": {"type": "string"},
+                    "fix": {"type": "boolean", "description": "默认 false 只报告；true 才改库"}
+                }),
+                &["project"],
+            ),
         ),
         tool(
             "hub_find_papers",
@@ -314,6 +347,19 @@ fn tool_defs() -> Vec<Value> {
             ),
         ),
         tool(
+            "hub_update_tag",
+            "改标签名 / 改标签说明 note（只给一个也行）。note 要写清：装什么、对应哪条检索集或 purpose、用途、不装什么。",
+            obj(
+                json!({
+                    "project": {"type": "string"},
+                    "tag_id": {"type": "string"},
+                    "name": {"type": "string", "description": "新标签名，可省略"},
+                    "note": {"type": "string", "description": "新的子库说明，可省略"}
+                }),
+                &["project", "tag_id"],
+            ),
+        ),
+        tool(
             "hub_assign_tags",
             "给文献加标签 / 去标签 / 覆盖为指定标签。mode: add | remove | set。",
             obj(
@@ -349,6 +395,24 @@ fn call_tool(hub: &Hub, params: &Value) -> AppResult<String> {
         "hub_overview" => {
             let pid = need_str(&args, "project")?;
             to_text(&hub.overview(&pid)?)
+        }
+        "hub_update_project" => {
+            let pid = need_str(&args, "project")?;
+            to_text(&hub.update_project(
+                &pid,
+                UpdateProjectRequest {
+                    name: opt_str(&args, "name"),
+                    description: opt_str(&args, "description"),
+                },
+            )?)
+        }
+        "hub_guide" => {
+            let pid = need_str(&args, "project")?;
+            to_text(&hub.project_guide(&pid)?)
+        }
+        "hub_doctor" => {
+            let pid = need_str(&args, "project")?;
+            to_text(&hub.doctor(&pid, opt_bool(&args, "fix").unwrap_or(false))?)
         }
         "hub_find_papers" => {
             let pid = need_str(&args, "project")?;
@@ -519,6 +583,18 @@ fn call_tool(hub: &Hub, params: &Value) -> AppResult<String> {
                 &pid,
                 CreateCategoryRequest {
                     name: need_str(&args, "name")?,
+                    note: opt_str(&args, "note"),
+                },
+            )?)
+        }
+        "hub_update_tag" => {
+            let pid = need_str(&args, "project")?;
+            let tid = need_str(&args, "tag_id")?;
+            to_text(&hub.update_category(
+                &pid,
+                &tid,
+                UpdateCategoryRequest {
+                    name: opt_str(&args, "name"),
                     note: opt_str(&args, "note"),
                 },
             )?)

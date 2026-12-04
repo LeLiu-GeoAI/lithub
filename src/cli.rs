@@ -36,6 +36,16 @@ pub enum Cmd {
         #[arg(long)]
         description: Option<String>,
     },
+    /// 改项目名 / 改说明（两者可只给一个）
+    UpdateProject {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// 说明正文：研究问题 / 检索过程 / 筛选口径 / 子库 / 缺口
+        #[arg(long)]
+        description: Option<String>,
+    },
     /// 打印项目说明文档
     Guide {
         #[arg(long)]
@@ -67,12 +77,37 @@ pub enum Cmd {
         q: Option<String>,
         #[arg(long)]
         category: Option<String>,
+        /// 只要缺这种客观产物：pdf / markdown
         #[arg(long)]
         missing: Option<String>,
+        /// 只要已有这种客观产物：pdf / markdown
         #[arg(long)]
         has: Option<String>,
+        /// 只要已有这种标注目的（如 tag.relevance）
+        #[arg(long = "annotation")]
+        has_annotation: Option<String>,
+        /// 只要缺这种标注目的
+        #[arg(long)]
+        missing_annotation: Option<String>,
+        /// 只列还没有任何标签的
+        #[arg(long, default_value_t = false)]
+        uncategorized: bool,
+        /// 只列解析不完整的
+        #[arg(long, default_value_t = false)]
+        partial: bool,
+        #[arg(long)]
+        venue: Option<String>,
+        #[arg(long)]
+        year_from: Option<i64>,
+        #[arg(long)]
+        year_to: Option<i64>,
+        /// updated（默认）| year | title
+        #[arg(long)]
+        order: Option<String>,
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
     },
     /// 单篇详情（--markdown 输出全文）
     Paper {
@@ -113,6 +148,52 @@ pub enum Cmd {
         #[arg(long)]
         project: String,
     },
+    /// 列出标签（子库）：篇数与说明
+    Tags {
+        #[arg(long)]
+        project: String,
+    },
+    /// 新建标签（子库）。说明请用 --note 写清装什么、边界在哪
+    NewTag {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// 改标签名 / 改标签说明
+    UpdateTag {
+        #[arg(long)]
+        project: String,
+        /// 标签 ID 或标签名
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// 给文献打标签 / 取消标签（--papers 逗号分隔）
+    TagPapers {
+        #[arg(long)]
+        project: String,
+        /// 标签 ID 或标签名
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        papers: String,
+        /// add | remove | set
+        #[arg(long, default_value = "add")]
+        mode: String,
+    },
+    /// 一致性体检：库里记的文件路径与磁盘实际是否对得上；--fix 顺手改库
+    Doctor {
+        #[arg(long)]
+        project: String,
+        #[arg(long, default_value_t = false)]
+        fix: bool,
+    },
     /// 列出项目的检索记录（库、检索式、命中/取回）
     SearchRuns {
         #[arg(long)]
@@ -142,9 +223,11 @@ pub enum Cmd {
 pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
     let data_dir = resolve_data_dir(cli.data_dir)?;
     let hub = Arc::new(Hub::open(data_dir.clone())?);
+    // 高频写入走的是节流版说明刷新；命令结束时补一次，保证进程退出时 README 一定是最新的。
+    let mut touched: Option<String> = None;
     match cli.cmd {
         Cmd::Serve { port } => {
-            let app = crate::api::router(hub);
+            let app = crate::api::router(hub.clone());
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
@@ -159,6 +242,16 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         Cmd::Projects => print_json(&hub.list_projects()?)?,
         Cmd::NewProject { name, description } => {
             print_json(&hub.create_project(CreateProjectRequest { name, description })?)?
+        }
+        Cmd::UpdateProject {
+            project,
+            name,
+            description,
+        } => {
+            print_json(&hub.update_project(
+                &project,
+                UpdateProjectRequest { name, description },
+            )?)?;
         }
         Cmd::Guide { project } => {
             let guide = hub.project_guide(&project)?;
@@ -202,7 +295,16 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
             category,
             missing,
             has,
+            has_annotation,
+            missing_annotation,
+            uncategorized,
+            partial,
+            venue,
+            year_from,
+            year_to,
+            order,
             limit,
+            offset,
         } => {
             let out = hub.list_papers(
                 &project,
@@ -211,7 +313,16 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
                     category_id: category,
                     missing,
                     has,
+                    has_annotation,
+                    missing_annotation,
+                    uncategorized: uncategorized.then_some(true),
+                    partial: partial.then_some(true),
+                    venue,
+                    year_from,
+                    year_to,
+                    order,
                     limit: Some(limit),
+                    offset: Some(offset),
                     ..Default::default()
                 },
             )?;
@@ -267,6 +378,7 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
                     )?)?;
                 }
             }
+            touched = Some(project.clone());
         }
         Cmd::Schema { project, file } => {
             let raw = std::fs::read_to_string(&file)?;
@@ -275,6 +387,61 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         }
         Cmd::Annotations { project } => {
             print_json(&hub.list_annotation_kinds(&project)?)?;
+        }
+        Cmd::Tags { project } => {
+            print_json(&hub.list_categories(&project)?)?;
+        }
+        Cmd::NewTag {
+            project,
+            name,
+            note,
+        } => {
+            print_json(&hub.create_category(&project, CreateCategoryRequest { name, note })?)?;
+        }
+        Cmd::UpdateTag {
+            project,
+            tag,
+            name,
+            note,
+        } => {
+            let cid = resolve_tag(&hub, &project, &tag)?;
+            print_json(&hub.update_category(
+                &project,
+                &cid,
+                UpdateCategoryRequest { name, note },
+            )?)?;
+        }
+        Cmd::TagPapers {
+            project,
+            tag,
+            papers,
+            mode,
+        } => {
+            let cid = resolve_tag(&hub, &project, &tag)?;
+            let paper_ids: Vec<String> = papers
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            if paper_ids.is_empty() {
+                anyhow::bail!("--papers 没有给出有效 paper_id");
+            }
+            print_json(&hub.assign(
+                &project,
+                AssignRequest {
+                    paper_ids,
+                    category_ids: vec![cid],
+                    mode: Some(mode),
+                },
+            )?)?;
+        }
+        Cmd::Doctor { project, fix } => {
+            let report = hub.doctor(&project, fix)?;
+            print_json(&report)?;
+            if !report.ok {
+                std::process::exit(2);
+            }
         }
         Cmd::SearchRuns { project } => {
             print_json(&hub.list_search_runs(&project)?)?;
@@ -302,6 +469,10 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
                 },
             )?)?;
         }
+    }
+    if let Some(pid) = touched {
+        // 失败也不影响命令本身的成功：说明只是附属产物。
+        let _ = hub.project_guide(&pid);
     }
     Ok(())
 }
@@ -333,6 +504,16 @@ fn resolve_data_dir(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
         }
     }
     anyhow::bail!("无法确定默认数据目录，请用 --data-dir 指定")
+}
+
+/// 标签可以用 ID 也可以用名字指定。
+fn resolve_tag(hub: &Hub, project: &str, needle: &str) -> anyhow::Result<String> {
+    let cats = hub.list_categories(project)?;
+    cats.items
+        .iter()
+        .find(|c| c.category_id == needle || c.name == needle)
+        .map(|c| c.category_id.clone())
+        .ok_or_else(|| anyhow::anyhow!("找不到标签: {needle}（先用 `tags` 看有哪些）"))
 }
 
 fn print_json<T: serde::Serialize>(value: &T) -> anyhow::Result<()> {

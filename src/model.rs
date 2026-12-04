@@ -342,13 +342,22 @@ pub struct CategoryListResponse {
     pub uncategorized: i64,
 }
 
+/// 项目改名 / 改说明：两个字段都可单独出现，只给一个也合法。
 #[derive(Debug, Clone, Deserialize)]
-pub struct RenameRequest {
-    pub name: String,
+pub struct UpdateProjectRequest {
     #[serde(default)]
-    pub note: Option<String>,
+    pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+}
+
+/// 标签改名 / 改说明：同上，可只改其一。
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateCategoryRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -391,6 +400,35 @@ pub struct OverviewResponse {
     pub missing: MissingCounts,
     /// 每种标注目的已有多少篇
     pub annotation_kinds: Vec<AnnotationKindInfo>,
+}
+
+// ---------- 一致性体检 ----------
+
+#[derive(Debug, Serialize)]
+pub struct DoctorIssue {
+    /// 孤立目录没有对应文献，此时为 null
+    pub paper_id: Option<String>,
+    /// pdf | markdown | orphan_dir
+    pub kind: String,
+    /// stale_path（记录失效但实际文件在）| missing_file（记录与实际都没有）
+    /// | unrecorded_file（文件在但库里没记）| orphan_dir（目录没有对应文献）
+    pub problem: String,
+    pub recorded: Option<String>,
+    pub expected: Option<String>,
+    pub fixed: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DoctorResponse {
+    pub project_id: String,
+    pub papers: i64,
+    /// 发现的不一致总数（issues 列表可能被截断，这个数不会）
+    pub issue_count: usize,
+    pub issues: Vec<DoctorIssue>,
+    /// issues 列表超过上限被截断
+    pub truncated: bool,
+    pub fixed: usize,
+    pub ok: bool,
 }
 
 // ---------- Schema ----------

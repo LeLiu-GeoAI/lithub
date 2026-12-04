@@ -138,6 +138,7 @@
       <div id="tag-list"></div>
     </div>
     <div class="side-foot" id="side-foot" style="display:none">
+      <div class="tnode" id="btn-doctor"><span class="nm">一致性体检</span></div>
       <div class="tnode" id="btn-guide"><span class="nm">项目说明</span></div>
     </div>
   </aside>
@@ -248,6 +249,18 @@
       <button class="act" id="guide-close">关闭</button>
     </div>
     <div class="modal-body"><pre id="guide-body" style="max-height:70vh"></pre></div>
+  </div>
+</div>
+
+<div class="modal" id="doctor-modal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="doctor-title">一致性体检</h3>
+      <span class="muted" id="doctor-sum"></span>
+      <button class="act" id="doctor-fix">修复记录</button>
+      <button class="act" id="doctor-close">关闭</button>
+    </div>
+    <div class="modal-body"><pre id="doctor-body" style="max-height:70vh;white-space:pre-wrap"></pre></div>
   </div>
 </div>
 
@@ -741,6 +754,35 @@ document.addEventListener("click", async (e) => {
 $("#btn-new-project").onclick = createProject;
 $("#btn-new-project-2").onclick = createProject;
 $("#btn-new-tag").onclick = createTag;
+/* ---------------- 一致性体检 ---------------- */
+
+async function showDoctor(fix) {
+  if (!state.current) return;
+  const pid = state.current.project_id;
+  const d = await api(pbase(pid) + "/doctor", fix
+    ? { method: "POST", body: JSON.stringify({ fix: true }) }
+    : undefined);
+  const unresolved = d.issues.filter((i) => !i.fixed).length;
+  $("#doctor-title").textContent = fix ? "一致性体检（已尝试修复）" : "一致性体检";
+  $("#doctor-sum").textContent = d.ok
+    ? "记录与磁盘一致 · " + d.papers + " 篇"
+    : "不一致 " + d.issue_count + " 处" + (d.fixed ? " · 已修 " + d.fixed : "") + (unresolved ? " · 仍剩 " + unresolved : "");
+  $("#doctor-body").textContent = d.issues.length
+    ? d.issues.map((i) => [i.kind, i.problem, i.paper_id || "",
+        i.recorded ? "记录 " + i.recorded : "",
+        i.expected ? "实际 " + i.expected : "",
+        i.fixed ? "已修" : ""].filter(Boolean).join("  ")).join("\n")
+    : "没有发现问题：库里记的路径与磁盘一致。";
+  if (d.truncated) $("#doctor-body").textContent += "\n……仅列出前 " + d.issues.length + " 条，共 " + d.issue_count + " 处（修复会处理全部）。";
+  $("#doctor-modal").classList.add("open");
+  if (fix && d.fixed) { toast("已修复 " + d.fixed + " 处记录"); loadOverview(); }
+}
+
+$("#btn-doctor").onclick = () => showDoctor(false).catch((e) => toast(e.message, true));
+$("#doctor-fix").onclick = () => showDoctor(true).catch((e) => toast(e.message, true));
+$("#doctor-close").onclick = () => $("#doctor-modal").classList.remove("open");
+$("#doctor-modal").onclick = (e) => { if (e.target.id === "doctor-modal") $("#doctor-modal").classList.remove("open"); };
+
 $("#btn-guide").onclick = showGuide;
 $("#guide-close").onclick = () => $("#guide-modal").classList.remove("open");
 $("#guide-modal").onclick = (e) => { if (e.target.id === "guide-modal") $("#guide-modal").classList.remove("open"); };

@@ -35,6 +35,10 @@ pub fn router(hub: Arc<Hub>) -> Router {
         )
         .route("/api/v1/projects/{pid}/overview", get(overview))
         .route(
+            "/api/v1/projects/{pid}/doctor",
+            get(doctor_report).post(doctor),
+        )
+        .route(
             "/api/v1/projects/{pid}/annotations",
             get(list_annotation_kinds),
         )
@@ -133,7 +137,7 @@ async fn create_project(
 async fn update_project(
     State(hub): State<Arc<Hub>>,
     Path(pid): Path<String>,
-    Json(req): Json<RenameRequest>,
+    Json(req): Json<UpdateProjectRequest>,
 ) -> AppResult<Json<Value>> {
     Ok(Json(
         run_blocking(hub, move |h| h.update_project(&pid, req)).await?,
@@ -195,6 +199,39 @@ async fn overview(
     ))
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct DoctorRequest {
+    #[serde(default)]
+    fix: bool,
+}
+
+/// 一致性体检：GET 只报告；POST `{"fix": true}` 顺手把库改对。
+async fn doctor(
+    State(hub): State<Arc<Hub>>,
+    Path(pid): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<DoctorResponse>> {
+    let fix = if body.is_empty() {
+        false
+    } else {
+        serde_json::from_slice::<DoctorRequest>(&body)
+            .map_err(|e| AppError::bad_request("BAD_JSON", format!("请求体不是合法 JSON: {e}")))?
+            .fix
+    };
+    Ok(Json(
+        run_blocking(hub, move |h| h.doctor(&pid, fix)).await?,
+    ))
+}
+
+async fn doctor_report(
+    State(hub): State<Arc<Hub>>,
+    Path(pid): Path<String>,
+) -> AppResult<Json<DoctorResponse>> {
+    Ok(Json(
+        run_blocking(hub, move |h| h.doctor(&pid, false)).await?,
+    ))
+}
+
 async fn list_annotation_kinds(
     State(hub): State<Arc<Hub>>,
     Path(pid): Path<String>,
@@ -228,7 +265,7 @@ async fn create_category(
 async fn update_category(
     State(hub): State<Arc<Hub>>,
     Path((pid, cid)): Path<(String, String)>,
-    Json(req): Json<RenameRequest>,
+    Json(req): Json<UpdateCategoryRequest>,
 ) -> AppResult<Json<Value>> {
     Ok(Json(
         run_blocking(hub, move |h| h.update_category(&pid, &cid, req)).await?,
@@ -335,10 +372,10 @@ async fn paper_file(
         Ok((bytes, mime))
     })
     .await?;
-    Ok(axum::response::Response::builder()
+    axum::response::Response::builder()
         .header(axum::http::header::CONTENT_TYPE, mime)
         .body(axum::body::Body::from(bytes))
-        .map_err(AppError::internal)?)
+        .map_err(AppError::internal)
 }
 
 async fn paper_path(
