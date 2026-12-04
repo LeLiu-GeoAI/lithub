@@ -139,6 +139,7 @@ PUT    /papers/{id}/pdf|markdown|images/{name}  原始字节
 PUT    /papers/{id}/annotations/{kind}          {"values":{...},"model":"..."}
 POST   /import                                  {"source":"...","items":[...]}
 GET    /annotations ；GET/POST /categories ；PATCH /categories/{cid}
+POST   /papers/assign                           {"paper_ids": [], "category_ids": [ID 或名字], "mode": "add|remove|set"}
 GET/POST /search-runs ；PATCH /search-runs/{rid}（只给要改的字段）；DELETE /search-runs/{rid}
 GET/POST /schemas
 PATCH  /projects/{pid}                          {"name": "...", "description": "..."}  两者可只给一个

@@ -115,7 +115,6 @@ def main() -> int:
 
     a, b = pids["Paper A"], pids["Paper B"]
     cli.json("tag-papers", "--project", pid, "--tag", "01_效应量", "--papers", f"{a},{b}")
-    check("打标签", cli.json("tags", "--project", pid)["items"][0]["paper_count"] >= 0)
     n1 = [t for t in cli.json("tags", "--project", pid)["items"] if t["category_id"] == c1["category_id"]][0]["paper_count"]
     check("标签篇数 = 2", n1 == 2, n1)
     cli.json("tag-papers", "--project", pid, "--tag", "01_效应量", "--papers", b, "--mode", "remove")
@@ -245,6 +244,9 @@ def main() -> int:
         check("HTTP ?category= 写标签名也认", st == 200 and lst["total"] == 1, (st, lst.get("total")))
         st, lst = req("GET", f"/api/v1/projects/{pid}/papers?category_id={c1['category_id']}")
         check("HTTP ?category_id= 写 ID 也认", st == 200 and lst["total"] == 1, (st, lst.get("total")))
+        st, _ = req("POST", f"/api/v1/projects/{pid}/papers/assign",
+                    {"paper_ids": [b], "category_ids": ["01_效应量"], "mode": "add"})
+        check("HTTP 打标签也认标签名", st == 200, st)
         st, body = None, None
         with urllib.request.urlopen(f"{base}/api/v1/projects/{pid}/papers/{a}/file?kind=pdf", timeout=10) as x:
             st, body = x.status, x.read()

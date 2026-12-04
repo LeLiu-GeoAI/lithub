@@ -1474,10 +1474,13 @@ impl Hub {
         let mut conn = Self::lock(&conn_arc);
         let now = now_ts();
         let tx = conn.transaction()?;
+        let mut resolved_ids: Vec<String> = Vec::with_capacity(req.category_ids.len());
         for cid in &req.category_ids {
+            // 和查询一样：ID 或标签名都认，写错就报错，不要静默当"标签不存在"以外的行为
+            let resolved = resolve_category_arg(&tx, cid)?;
             let ok: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM categories WHERE category_id = ?1",
-                [cid],
+                [&resolved],
                 |r| r.get(0),
             )?;
             if ok == 0 {
@@ -1486,6 +1489,7 @@ impl Hub {
                     format!("标签不存在: {cid}"),
                 ));
             }
+            resolved_ids.push(resolved);
         }
         let mut links = 0usize;
         for paper_id in &req.paper_ids {
@@ -1503,7 +1507,7 @@ impl Hub {
             if mode == "set" {
                 tx.execute("DELETE FROM paper_categories WHERE paper_id = ?1", [paper_id])?;
             }
-            for cid in &req.category_ids {
+            for cid in &resolved_ids {
                 if mode == "remove" {
                     links += tx.execute(
                         "DELETE FROM paper_categories WHERE paper_id = ?1 AND category_id = ?2",

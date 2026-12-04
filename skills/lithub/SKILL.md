@@ -259,7 +259,7 @@ GET    /annotations                             项目里出现过的标注目�
 GET/POST /categories                            标签（name / note）
 PATCH  /categories/{cid}                        {"name":"...","note":"..."}          可只给一个
 DELETE /categories/{cid}                        只删标签与关联，文献不动
-POST   /papers/assign                           {"paper_ids":[],"category_ids":[],"mode":"add|remove|set"}
+POST   /papers/assign                           {"paper_ids":[],"category_ids":[ID 或名字],"mode":"add|remove|set"}
 GET    /papers?missing=pdf&has=markdown&has_annotation=tag.relevance
                &missing_annotation=extract.dataset&venue=SIGIR&year_from=2020&year_to=2024
                &category_id=<ID 或标签名>&uncategorized=true&partial=true&order=year&limit=50&offset=0
@@ -282,7 +282,7 @@ GET/POST /schemas                               每种标注目的的可选字�
 ```
 
 `missing` 只表示客观产物 `pdf` / `markdown`；标注缺口必须用 `missing_annotation=<kind>` 明确指定。
-`category_id`（也接受 `?category=`）和 `{rid}` 一样，写 ID 或名字都行；写错会返回 400 并列出可用值，不会静默返回空列表。
+标签参数（`category_id`、`?category=`、`papers/assign` 里的 `category_ids`）和检索记录（`{rid}`）一样，写 ID 或名字都行；写错会返回 400 并列出可用值，不会静默返回空列表。
 
 ## 标注（annotations）
 
