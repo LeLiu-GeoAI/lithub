@@ -187,6 +187,14 @@ pub enum Cmd {
         #[arg(long, default_value = "add")]
         mode: String,
     },
+    /// 删除标签（只删标签与关联，文献本身不受影响）
+    DeleteTag {
+        #[arg(long)]
+        project: String,
+        /// 标签 ID 或标签名
+        #[arg(long)]
+        tag: String,
+    },
     /// 一致性体检：库里记的文件路径与磁盘实际是否对得上；--fix 顺手改库
     Doctor {
         #[arg(long)]
@@ -205,6 +213,28 @@ pub enum Cmd {
         project: String,
         #[arg(long)]
         name: String,
+        #[arg(long)]
+        database: Option<String>,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        executed_at: Option<String>,
+        #[arg(long)]
+        hits: Option<i64>,
+        #[arg(long)]
+        retrieved: Option<i64>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// 改一条检索记录（只给要改的字段；--run 可写 ID 或名称）
+    UpdateSearchRun {
+        #[arg(long)]
+        project: String,
+        /// 检索记录 ID 或名称
+        #[arg(long)]
+        run: String,
+        #[arg(long)]
+        name: Option<String>,
         #[arg(long)]
         database: Option<String>,
         #[arg(long)]
@@ -436,6 +466,11 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
                 },
             )?)?;
         }
+        Cmd::DeleteTag { project, tag } => {
+            let cid = resolve_tag(&hub, &project, &tag)?;
+            print_json(&hub.delete_category(&project, &cid)?)?;
+            touched = Some(project);
+        }
         Cmd::Doctor { project, fix } => {
             let report = hub.doctor(&project, fix)?;
             print_json(&report)?;
@@ -459,6 +494,32 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
             print_json(&hub.add_search_run(
                 &project,
                 SearchRunInput {
+                    name: Some(name),
+                    database,
+                    query,
+                    executed_at,
+                    hits,
+                    retrieved,
+                    note,
+                },
+            )?)?;
+            touched = Some(project);
+        }
+        Cmd::UpdateSearchRun {
+            project,
+            run,
+            name,
+            database,
+            query,
+            executed_at,
+            hits,
+            retrieved,
+            note,
+        } => {
+            print_json(&hub.update_search_run(
+                &project,
+                &run,
+                SearchRunInput {
                     name,
                     database,
                     query,
@@ -468,6 +529,7 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
                     note,
                 },
             )?)?;
+            touched = Some(project);
         }
     }
     if let Some(pid) = touched {

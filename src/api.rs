@@ -31,7 +31,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         )
         .route(
             "/api/v1/projects/{pid}/search-runs/{rid}",
-            delete(delete_search_run),
+            delete(delete_search_run).patch(update_search_run),
         )
         .route("/api/v1/projects/{pid}/overview", get(overview))
         .route(
@@ -187,6 +187,17 @@ async fn delete_search_run(
 ) -> AppResult<Json<Value>> {
     Ok(Json(
         run_blocking(hub, move |h| h.delete_search_run(&pid, &rid)).await?,
+    ))
+}
+
+/// 改检索记录：`{rid}` 可以是 run_id 也可以是名称，body 里只给要改的字段。
+async fn update_search_run(
+    State(hub): State<Arc<Hub>>,
+    Path((pid, rid)): Path<(String, String)>,
+    Json(req): Json<SearchRunInput>,
+) -> AppResult<Json<SearchRunInfo>> {
+    Ok(Json(
+        run_blocking(hub, move |h| h.update_search_run(&pid, &rid, req)).await?,
     ))
 }
 

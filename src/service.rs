@@ -372,7 +372,7 @@ impl Hub {
 
         let mut rstmt = conn.prepare(
             "SELECT name, IFNULL(database, ''), IFNULL(executed_at, ''), hits, retrieved,
-                    IFNULL(note, '')
+                    IFNULL(note, ''), IFNULL(query, '')
                FROM search_runs ORDER BY created_at",
         )?;
         let search_runs = rstmt
@@ -384,6 +384,7 @@ impl Hub {
                     hits: r.get(3)?,
                     retrieved: r.get(4)?,
                     note: r.get(5)?,
+                    query: r.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -408,7 +409,12 @@ impl Hub {
     // ------------------------------------------------------------------
 
     pub fn add_search_run(&self, pid: &str, req: SearchRunInput) -> AppResult<SearchRunInfo> {
-        let name = req.name.trim().to_string();
+        let name = req
+            .name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
         if name.is_empty() {
             return Err(AppError::bad_request("EMPTY_NAME", "检索名称不能为空"));
         }
@@ -435,25 +441,7 @@ impl Hub {
             ],
         )?;
         self.write_guide(&dir, pid, &conn)?;
-        let info = conn.query_row(
-            "SELECT run_id, name, database, query, executed_at, hits, retrieved, note, created_at
-               FROM search_runs WHERE run_id = ?1",
-            [&run_id],
-            |r| {
-                Ok(SearchRunInfo {
-                    run_id: r.get(0)?,
-                    name: r.get(1)?,
-                    database: r.get(2)?,
-                    query: r.get(3)?,
-                    executed_at: r.get(4)?,
-                    hits: r.get(5)?,
-                    retrieved: r.get(6)?,
-                    note: r.get(7)?,
-                    created_at: r.get(8)?,
-                })
-            },
-        )?;
-        Ok(info)
+        Ok(conn.query_row(SELECT_RUN, [&run_id], search_run_from_row)?)
     }
 
     pub fn list_search_runs(&self, pid: &str) -> AppResult<SearchRunListResponse> {
@@ -464,21 +452,50 @@ impl Hub {
                FROM search_runs ORDER BY created_at",
         )?;
         let items = stmt
-            .query_map([], |r| {
-                Ok(SearchRunInfo {
-                    run_id: r.get(0)?,
-                    name: r.get(1)?,
-                    database: r.get(2)?,
-                    query: r.get(3)?,
-                    executed_at: r.get(4)?,
-                    hits: r.get(5)?,
-                    retrieved: r.get(6)?,
-                    note: r.get(7)?,
-                    created_at: r.get(8)?,
-                })
-            })?
+            .query_map([], search_run_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(SearchRunListResponse { items })
+    }
+
+    /// 改一条检索记录：`key` 可以是 run_id 也可以是名称，只给要改的字段。
+    /// 删除+重建会把 created_at 顶到末尾、打乱 s01→s13 的顺序，所以改要能原地改。
+    pub fn update_search_run(
+        &self,
+        pid: &str,
+        key: &str,
+        req: SearchRunInput,
+    ) -> AppResult<SearchRunInfo> {
+        let dir = self.project_dir(pid)?;
+        let conn_arc = self.conn(pid)?;
+        let conn = Self::lock(&conn_arc);
+        let run_id = resolve_search_run(&conn, key)?;
+        let name = match req.name.as_deref().map(str::trim) {
+            Some("") => return Err(AppError::bad_request("EMPTY_NAME", "检索名称不能为空")),
+            other => other.map(str::to_string),
+        };
+        conn.execute(
+            "UPDATE search_runs SET
+                name = COALESCE(?2, name),
+                database = COALESCE(?3, database),
+                query = COALESCE(?4, query),
+                executed_at = COALESCE(?5, executed_at),
+                hits = COALESCE(?6, hits),
+                retrieved = COALESCE(?7, retrieved),
+                note = COALESCE(?8, note)
+              WHERE run_id = ?1",
+            params![
+                run_id,
+                name,
+                req.database,
+                req.query,
+                req.executed_at,
+                req.hits,
+                req.retrieved,
+                req.note
+            ],
+        )?;
+        self.write_guide(&dir, pid, &conn)?;
+        Ok(conn.query_row(SELECT_RUN, [&run_id], search_run_from_row)?)
     }
 
     pub fn delete_search_run(&self, pid: &str, run_id: &str) -> AppResult<Value> {
@@ -709,13 +726,15 @@ impl Hub {
                 args.push(SqlValue::Text(like.clone()));
             }
         }
-        if let Some(cid) = q.category_id.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(raw) = q.category_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            // 和 CLI 的 --tag 保持一致：ID 与名字都能用，否则 agent 传名字会静默查到 0 篇。
+            let cid = resolve_category_arg(&conn, raw)?;
             clauses.push(
                 "EXISTS (SELECT 1 FROM paper_categories pc
                   WHERE pc.paper_id = p.paper_id AND pc.category_id = ?)"
                     .to_string(),
             );
-            args.push(SqlValue::Text(cid.to_string()));
+            args.push(SqlValue::Text(cid));
         }
         if q.uncategorized.unwrap_or(false) {
             clauses.push(
@@ -1882,6 +1901,68 @@ fn missing_for(conn: &Connection, paper_id: &str) -> AppResult<Vec<String>> {
     Ok(missing_of(pdf, markdown))
 }
 
+/// 检索记录的固定查询，三处（新增后回读 / 列表 / 更新后回读）共用一份列顺序。
+const SELECT_RUN: &str = "SELECT run_id, name, database, query, executed_at, hits, retrieved, note,
+        created_at FROM search_runs WHERE run_id = ?1";
+
+fn search_run_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchRunInfo> {
+    Ok(SearchRunInfo {
+        run_id: r.get(0)?,
+        name: r.get(1)?,
+        database: r.get(2)?,
+        query: r.get(3)?,
+        executed_at: r.get(4)?,
+        hits: r.get(5)?,
+        retrieved: r.get(6)?,
+        note: r.get(7)?,
+        created_at: r.get(8)?,
+    })
+}
+
+/// 检索记录参数既可以是 `run_xxx` 也可以是名称，和标签的处理方式保持一致。
+fn resolve_search_run(conn: &Connection, key: &str) -> AppResult<String> {
+    let by_id: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM search_runs WHERE run_id = ?1",
+        [key],
+        |r| r.get(0),
+    )?;
+    if by_id > 0 {
+        return Ok(key.to_string());
+    }
+    let hits: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT run_id FROM search_runs WHERE name = ?1 ORDER BY created_at")?;
+        let rows = stmt
+            .query_map([key], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    match hits.len() {
+        1 => Ok(hits[0].clone()),
+        0 => {
+            let names: Vec<String> = {
+                let mut stmt = conn.prepare("SELECT name FROM search_runs ORDER BY created_at")?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+            Err(AppError::bad_request(
+                "RUN_NOT_FOUND",
+                if names.is_empty() {
+                    format!("没有这条检索记录：{key}（项目还没有检索记录）")
+                } else {
+                    format!("没有这条检索记录：{key}；已有：{}", names.join(" / "))
+                },
+            ))
+        }
+        _ => Err(AppError::bad_request(
+            "AMBIGUOUS_RUN",
+            format!("检索记录名 {key} 不唯一，请改用 run_id"),
+        )),
+    }
+}
+
 fn artifact_column(kind: &str) -> Option<&'static str> {
     match kind.trim().to_ascii_lowercase().as_str() {
         "pdf" | "download" => Some("p.pdf_path"),
@@ -1896,6 +1977,51 @@ fn artifact_field(kind: &str) -> Option<&'static str> {
         "pdf" | "download" => Some("pdf_path"),
         "markdown" | "md" | "parse" => Some("md_path"),
         _ => None,
+    }
+}
+
+/// 标签参数既可以是 `cat_xxx` 也可以是标签名：先按 ID 查，再按名字查。
+/// 查不到直接报错并列出已有标签，避免"名字写错 → 静默返回 0 篇"这种最难查的情形。
+fn resolve_category_arg(conn: &Connection, raw: &str) -> AppResult<String> {
+    let by_id: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM categories WHERE category_id = ?1",
+        [raw],
+        |r| r.get(0),
+    )?;
+    if by_id > 0 {
+        return Ok(raw.to_string());
+    }
+    let hits: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT category_id FROM categories WHERE name = ?1 ORDER BY created_at")?;
+        let rows = stmt
+            .query_map([raw], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    match hits.len() {
+        1 => Ok(hits[0].clone()),
+        0 => {
+            let names: Vec<String> = {
+                let mut stmt = conn.prepare("SELECT name FROM categories ORDER BY name")?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+            Err(AppError::bad_request(
+                "CATEGORY_NOT_FOUND",
+                if names.is_empty() {
+                    format!("没有这个标签：{raw}（项目还没有任何标签）")
+                } else {
+                    format!("没有这个标签：{raw}；已有：{}", names.join(" / "))
+                },
+            ))
+        }
+        _ => Err(AppError::bad_request(
+            "AMBIGUOUS_CATEGORY",
+            format!("标签名 {raw} 不唯一，请改用 category_id"),
+        )),
     }
 }
 

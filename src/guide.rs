@@ -27,6 +27,8 @@ pub struct GuideSearchRun {
     pub hits: Option<i64>,
     pub retrieved: Option<i64>,
     pub note: String,
+    /// 实际检索式：表格里放不下，单独以代码块列在后面，供别人复现
+    pub query: String,
 }
 
 pub struct GuideData {
@@ -183,6 +185,31 @@ pub fn render(d: &GuideData) -> String {
         "（还没有检索记录。建议每跑一条检索式就记一条：库、检索式、日期、命中/取回数。）",
     );
 
+    // 检索式单独成块：表格里放不下，而它恰恰是别人复现检索的唯一依据。
+    let search_query_block = {
+        let mut out = String::new();
+        for r in d.search_runs.iter().filter(|r| !r.query.trim().is_empty()) {
+            let db = if r.database.trim().is_empty() {
+                "—"
+            } else {
+                r.database.trim()
+            };
+            let when = if r.executed_at.trim().is_empty() {
+                "—"
+            } else {
+                r.executed_at.trim()
+            };
+            // 极少数检索式会带反引号，避免把 fenced block 提前闭合
+            let query = r.query.trim().replace("```", "'''");
+            out.push_str(&format!("**{}**（{}，{}）\n\n```text\n{}\n```\n\n", r.name, db, when, query));
+        }
+        if out.is_empty() {
+            "**检索式**：（未记录。`search_runs.query` 空着就没法复现，建议每条检索都填上。）".to_string()
+        } else {
+            format!("### 检索式\n\n{out}").trim_end().to_string()
+        }
+    };
+
     TEMPLATE
         .replace("{{project_id}}", &d.project_id)
         .replace("{{project_name}}", &d.project_name)
@@ -192,6 +219,7 @@ pub fn render(d: &GuideData) -> String {
         .replace("{{source_table}}", source_table.trim_end())
         .replace("{{annotation_table}}", annotation_table.trim_end())
         .replace("{{search_run_table}}", search_run_table.trim_end())
+        .replace("{{search_query_block}}", &search_query_block)
 }
 
 pub const FILE_NAME: &str = "README.md";

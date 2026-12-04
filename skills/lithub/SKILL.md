@@ -53,7 +53,7 @@ LitHub 是**只负责存取**的文献管理库：不排队、不调度、不判
 }
 ```
 
-之后可直接调用 22 个工具：
+之后可直接调用 23 个工具：
 
 | 用途 | 工具 |
 | --- | --- |
@@ -63,7 +63,7 @@ LitHub 是**只负责存取**的文献管理库：不排队、不调度、不判
 | 单篇 | `hub_paper`、`hub_read_markdown`、`hub_file_path`、`hub_images` |
 | 写入 | `hub_import`、`hub_write_annotation`、`hub_attach`、`hub_attach_image` |
 | 标注目的 | `hub_annotations` |
-| 检索记录 | `hub_search_runs`、`hub_add_search_run` |
+| 检索记录 | `hub_search_runs`、`hub_add_search_run`、`hub_update_search_run` |
 | 标签 | `hub_tags`、`hub_create_tag`、`hub_update_tag`、`hub_assign_tags` |
 | 体检 | `hub_doctor` |
 
@@ -209,17 +209,20 @@ $D = "<数据目录>"
 & $H --data-dir $D tags        --project prj_xxx
 & $H --data-dir $D new-tag     --project prj_xxx --name "01_急性效应" --note "装什么/对应/用途/边界"
 & $H --data-dir $D update-tag  --project prj_xxx --tag "01_急性效应" --note "改后的子库说明"
+& $H --data-dir $D delete-tag  --project prj_xxx --tag "01_急性效应"      # 只删标签与关联，文献不动
 & $H --data-dir $D tag-papers  --project prj_xxx --tag "01_急性效应" --papers id1,id2 [--mode add|remove|set]
 
 # 一致性体检：记录与磁盘对不上时（老库迁移、手工拷文件）
 & $H --data-dir $D doctor      --project prj_xxx          # 只报告，有问题退出码 2
 & $H --data-dir $D doctor      --project prj_xxx --fix    # 按 papers/<id>/ 下的实际文件改库
 
-# 检索记录
+# 检索记录：query 是必填信息，不是可选装饰——没有检索式，别人（和三个月后的你）无法复现
 & $H --data-dir $D search-runs --project prj_xxx
 & $H --data-dir $D add-search-run --project prj_xxx --name s03 --database PubMed `
     --query "pollen AND asthma" --executed-at 2026-11-28 --hits 2009 --retrieved 1798 `
     --note "1995-2026；A/B/C 入集 575"
+& $H --data-dir $D update-search-run --project prj_xxx --run s03 --hits 2011   # 只改要改的字段
+& $H --data-dir $D update-search-run --project prj_xxx --run s03 --query "..."  # 补检索式，别删了重加
 
 # 写入产物（谁算出来的谁写回）
 & $H --data-dir $D attach --project prj_xxx <paper_id> --kind pdf --file .\a.pdf
@@ -234,13 +237,36 @@ $D = "<数据目录>"
 
 ## HTTP 接口
 
-全部挂在项目下，前缀 `/api/v1/projects/{pid}`：
+根路径（不在项目下）：
 
 ```
+GET    /health                                  服务健康检查（含版本号）
+GET    /                                        管理页（单文件，内嵌在 exe 里）
+GET    /api/v1/projects                         全部项目
+POST   /api/v1/projects                         {"name":"...","description":"..."}
+```
+
+项目内接口，前缀 `/api/v1/projects/{pid}`：
+
+```
+PATCH  /projects/{pid}                          {"name":"...","description":"..."}  可只给一个
+DELETE /projects/{pid}                          整个文件夹移到 data/_trash/（不是立刻销毁）
+GET    /guide                                   项目说明（按数据实时渲染，只读）
 GET    /overview
+GET    /doctor                                  一致性体检（只读）：stale_path / unrecorded_file / missing_file / orphan_dir / path_separators
+POST   /doctor                                  {"fix":true} 按 papers/<id>/ 下的实际文件改库
+GET    /annotations                             项目里出现过的标注目的与篇数
+GET/POST /categories                            标签（name / note）
+PATCH  /categories/{cid}                        {"name":"...","note":"..."}          可只给一个
+DELETE /categories/{cid}                        只删标签与关联，文献不动
+POST   /papers/assign                           {"paper_ids":[],"category_ids":[],"mode":"add|remove|set"}
 GET    /papers?missing=pdf&has=markdown&has_annotation=tag.relevance
                &missing_annotation=extract.dataset&venue=SIGIR&year_from=2020&year_to=2024
-GET    /papers/{id}?max_chars=0          元数据（0 表示不读全文）
+               &category_id=<ID 或标签名>&uncategorized=true&partial=true&order=year&limit=50&offset=0
+POST   /import                                  {"source":"...","items":[...]}
+PATCH  /papers/{id}                             {"title":"...","year":2020,"venue":"...","note":"...","archived":true}
+DELETE /papers/{id}                             连同 papers/<id>/ 下的文件一起删，不可恢复
+GET    /papers/{id}?max_chars=0                 元数据（0 表示不读全文）
 GET    /papers/{id}/file?kind=pdf|markdown
 GET    /papers/{id}/path?kind=pdf|markdown      本地绝对路径
 GET    /papers/{id}/images                      图片列表
@@ -249,23 +275,14 @@ PUT    /papers/{id}/annotations/{kind}          {"values":{...},"model":"..."}
 PUT    /papers/{id}/pdf                         原始 PDF 字节
 PUT    /papers/{id}/markdown[?pages_total=&pages_parsed=]   原始 Markdown 文本
 PUT    /papers/{id}/images/{name}               原始图片字节
-POST   /import                                  {"source":"...","items":[...]}
-GET    /annotations                             项目里出现过的标注目的与篇数
-GET/POST /categories                            标签（name / note）
-PATCH  /categories/{cid}                        {"name":"...","note":"..."}
-POST   /papers/assign                           {"paper_ids":[],"category_ids":[],"mode":"add|remove|set"}
 GET/POST /search-runs                           检索记录（库/检索式/日期/命中/取回/说明）
+PATCH  /search-runs/{rid}                       只给要改的字段；{rid} 可写 run_id 或检索集名
 DELETE /search-runs/{rid}
-GET    /schemas                                 每种标注目的的可选字段约定
-POST   /schemas
-PATCH  /projects/{pid}                          {"name":"...","description":"..."}  可只给一个
-PATCH  /categories/{cid}                        {"name":"...","note":"..."}          可只给一个
-GET    /doctor                                  一致性体检（只读）：stale_path / unrecorded_file / missing_file / orphan_dir / path_separators
-POST   /doctor                                  {"fix":true} 按 papers/<id>/ 下的实际文件改库
-GET    /guide                                   项目说明（按数据实时渲染，只读）
+GET/POST /schemas                               每种标注目的的可选字段约定
 ```
 
 `missing` 只表示客观产物 `pdf` / `markdown`；标注缺口必须用 `missing_annotation=<kind>` 明确指定。
+`category_id`（也接受 `?category=`）和 `{rid}` 一样，写 ID 或名字都行；写错会返回 400 并列出可用值，不会静默返回空列表。
 
 ## 标注（annotations）
 

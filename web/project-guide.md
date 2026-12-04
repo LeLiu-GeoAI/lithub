@@ -32,6 +32,8 @@
 
 {{search_run_table}}
 
+{{search_query_block}}
+
 > 检索记录只记录「检索发生了什么」（库、检索式、日期、命中/取回），不代替文献本身。若要区分「检索到的文献」与「最终筛选得到的文献」，建议两层都留：候选池用 `source` 标记检索批次，筛选决定用标注（如 `screen.status = candidate | included | excluded`，附 `reason`）；子库只装最终纳入的文献。README 的漏斗数字应由这两层各自统计，不能互相替代。
 
 ---

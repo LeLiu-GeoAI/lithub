@@ -88,7 +88,8 @@ pub struct ImportResponse {
 pub struct PaperQuery {
     #[serde(default)]
     pub q: Option<String>,
-    #[serde(default)]
+    /// 标签：ID 或名字都行；`?category=` 也接受，免得跟 CLI 的 --category 对不上
+    #[serde(default, alias = "category")]
     pub category_id: Option<String>,
     #[serde(default)]
     pub uncategorized: Option<bool>,
@@ -286,7 +287,8 @@ pub struct AnnotationKindsResponse {
 /// 不承载文献本身；候选/纳入的区分仍由 papers.source 与标注表达。
 #[derive(Debug, Clone, Deserialize)]
 pub struct SearchRunInput {
-    pub name: String,
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default)]
     pub database: Option<String>,
     #[serde(default)]

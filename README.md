@@ -117,9 +117,11 @@ Zotero 更适合「读文献、写引用」；LitHub 更适合「批量处理文
 | `new-tag --project --name [--note]` | 新建标签 |
 | `update-tag --project --tag [--name] [--note]` | 改标签名 / 改子库说明（`--tag` 可写 ID 或名字） |
 | `tag-papers --project --tag --papers id1,id2 [--mode add\|remove\|set]` | 给文献打 / 去标签 |
+| `delete-tag --project --tag` | 删标签：只删标签与关联，文献本身不动 |
 | `doctor --project [--fix]` | 一致性体检：库里的路径与磁盘对不上时列出来，`--fix` 顺手改库 |
 | `guide --project` | 打印项目说明（按当前数据重新渲染） |
 | `search-runs --project` / `add-search-run --project --name --database --query --executed-at --hits --retrieved --note` | 检索记录 |
+| `update-search-run --project --run [--name --database --query --executed-at --hits --retrieved --note]` | 改一条检索记录（`--run` 可写 ID 或名称），只给要改的字段 |
 
 ### HTTP
 
@@ -128,6 +130,7 @@ Zotero 更适合「读文献、写引用」；LitHub 更适合「批量处理文
 ```
 GET    /overview
 GET    /papers?missing=pdf&has=markdown&has_annotation=tag.relevance
+               &category_id=<ID 或标签名>&year_from=2020&limit=50&offset=0
 GET    /papers/{id}?max_chars=0
 GET    /papers/{id}/file?kind=pdf|markdown
 GET    /papers/{id}/path?kind=pdf|markdown      本地绝对路径
@@ -136,7 +139,7 @@ PUT    /papers/{id}/pdf|markdown|images/{name}  原始字节
 PUT    /papers/{id}/annotations/{kind}          {"values":{...},"model":"..."}
 POST   /import                                  {"source":"...","items":[...]}
 GET    /annotations ；GET/POST /categories ；PATCH /categories/{cid}
-GET/POST /search-runs ；DELETE /search-runs/{rid}
+GET/POST /search-runs ；PATCH /search-runs/{rid}（只给要改的字段）；DELETE /search-runs/{rid}
 GET/POST /schemas
 PATCH  /projects/{pid}                          {"name": "...", "description": "..."}  两者可只给一个
 PATCH  /categories/{cid}                        {"name": "...", "note": "..."}         两者可只给一个
@@ -160,7 +163,7 @@ GET    /guide                                   项目说明（实时渲染）
 }
 ```
 
-22 个工具：`hub_projects`、`hub_create_project`、`hub_update_project`、`hub_overview`、`hub_guide`、`hub_doctor`、`hub_find_papers`、`hub_paper`、`hub_read_markdown`、`hub_file_path`、`hub_images`、`hub_import`、`hub_write_annotation`、`hub_attach`、`hub_attach_image`、`hub_annotations`、`hub_search_runs`、`hub_add_search_run`、`hub_tags`、`hub_create_tag`、`hub_update_tag`、`hub_assign_tags`。
+23 个工具：`hub_projects`、`hub_create_project`、`hub_update_project`、`hub_overview`、`hub_guide`、`hub_doctor`、`hub_find_papers`、`hub_paper`、`hub_read_markdown`、`hub_file_path`、`hub_images`、`hub_import`、`hub_write_annotation`、`hub_attach`、`hub_attach_image`、`hub_annotations`、`hub_search_runs`、`hub_add_search_run`、`hub_update_search_run`、`hub_tags`、`hub_create_tag`、`hub_update_tag`、`hub_assign_tags`。
 
 ## 项目说明是数据，不是文档
 
@@ -228,19 +231,27 @@ lithub/
     cli.rs        clap 命令
     db.rs         建表与连接（每项目一个库）
     guide.rs      项目说明渲染
-    mcp.rs        MCP stdio 服务与 22 个工具
+    mcp.rs        MCP stdio 服务与 23 个工具
     model.rs      请求/响应结构
     service.rs    全部业务逻辑（Hub）
   web/
     index.html    管理页（单文件，无构建）
     project-guide.md  说明模板
   skills/lithub/SKILL.md   agent 技能
-  scripts/install-skill.ps1
+  scripts/install-skill.ps1   构建 + 分发到技能目录
+  scripts/smoke.py            CLI / HTTP / MCP 冒烟测试（临时库，不碰真实数据）
 ```
 
 ## 构建
 
 需要 Rust 1.80+（edition 2021，axum 0.8）。`rusqlite` 开了 `bundled`，不需要系统装 SQLite。
+
+改完代码跑一遍冒烟测试：它在临时目录里建库，跑完就丢，不碰真实数据。
+
+```bash
+cargo build --release
+python scripts/smoke.py     # 66 项断言，覆盖 CLI / HTTP / MCP 三条入口
+```
 
 ```powershell
 cargo build --release   # 产物：target\release\lithub.exe
@@ -263,6 +274,7 @@ cargo build --release   # 产物：target\release\lithub.exe
 
 ## 变更
 
+- **0.2.2** —— 说明里补上**检索式原文**（`search_runs.query` 现在以代码块渲染，表格放不下的长式也有地方落）；新增 `update-search-run` / `PATCH /search-runs/{rid}` / `hub_update_search_run`（改命中数、补检索式不必删了重加，顺序不会乱）；`papers` 的 `--category` 与 `?category_id=` 现在都接受标签名（写错返回 400 并列出可用标签，不再静默返回空列表）；新增 `delete-tag`；`scripts/smoke.py` 覆盖 CLI / HTTP / MCP 三条入口 66 项断言。
 - **0.2.1** —— 修正 `doctor` 计数口径（修复模式下的 `fixed` 与 `issue_count` 现在一致，孤儿目录不再重复计数）；`--data-dir` 的分隔符统一为原生形式，`doctor` 新增 `path_separators` 判定，用于清理历史上混写 `/` 与 `\` 的路径。
 - **0.2.0** —— 一致性体检 `doctor`（CLI / HTTP / MCP / 管理页）；说明自动刷新：`attach`、写标注、改单篇后按数据重渲染 README（2 秒节流，命令退出前补齐）；`update-project` / `update-tag` 与 partial PATCH（可只改名字或只改说明）；CLI 补齐标签管理与列表筛选（`tags`、`new-tag`、`update-tag`、`tag-papers`、`--offset`、`--annotation` 等）；`pdf_path` 空串与 `NULL` 的判定统一。
 - **0.1.0** —— 首版：项目隔离、CLI / HTTP / MCP 三入口、说明由数据生成、检索记录 `search_runs`。

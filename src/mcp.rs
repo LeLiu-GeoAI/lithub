@@ -277,6 +277,24 @@ fn tool_defs() -> Vec<Value> {
             ),
         ),
         tool(
+            "hub_update_search_run",
+            "改一条检索记录（只传要改的字段）。命中数写错、检索式后补，都用它，别删了重加——重加会打乱 s01→s13 的顺序。",
+            obj(
+                json!({
+                    "project": {"type": "string"},
+                    "run": {"type": "string", "description": "run_id 或检索集名"},
+                    "name": {"type": "string"},
+                    "database": {"type": "string"},
+                    "query": {"type": "string", "description": "检索式原文"},
+                    "executed_at": {"type": "string"},
+                    "hits": {"type": "integer"},
+                    "retrieved": {"type": "integer"},
+                    "note": {"type": "string"}
+                }),
+                &["project", "run"],
+            ),
+        ),
+        tool(
             "hub_attach",
             "按本地文件路径写回 PDF 或 Markdown 产物（不要把文件内容塞进参数）。",
             obj(
@@ -507,7 +525,24 @@ fn call_tool(hub: &Hub, params: &Value) -> AppResult<String> {
             to_text(&hub.add_search_run(
                 &pid,
                 SearchRunInput {
-                    name: need_str(&args, "name")?,
+                    name: Some(need_str(&args, "name")?),
+                    database: opt_str(&args, "database"),
+                    query: opt_str(&args, "query"),
+                    executed_at: opt_str(&args, "executed_at"),
+                    hits: opt_i64(&args, "hits"),
+                    retrieved: opt_i64(&args, "retrieved"),
+                    note: opt_str(&args, "note"),
+                },
+            )?)
+        }
+        "hub_update_search_run" => {
+            let pid = need_str(&args, "project")?;
+            let run = need_str(&args, "run")?;
+            to_text(&hub.update_search_run(
+                &pid,
+                &run,
+                SearchRunInput {
+                    name: opt_str(&args, "name"),
                     database: opt_str(&args, "database"),
                     query: opt_str(&args, "query"),
                     executed_at: opt_str(&args, "executed_at"),
