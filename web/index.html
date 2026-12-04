@@ -103,6 +103,18 @@
   .kv div { margin-bottom: 3px; font-size: 12.5px; }
   .kv .k { color: var(--muted); display: inline-block; min-width: 70px; }
 
+  .q-cell { max-width: 340px; }
+  .q-cell details summary { cursor: pointer; color: var(--accent); font-size: 11.5px; }
+  .q-cell pre { max-height: 200px; margin: 6px 0 0; font-size: 11.5px; }
+  .edit-row > td { background: #f8fafc; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .run-form { display: grid; gap: 8px; }
+  .run-form .title { font-weight: 650; font-size: 12.5px; }
+  .run-form .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 8px; }
+  .run-form label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+  .run-form label input, .run-form label textarea { width: 100%; }
+  .run-form input[type=number] { max-width: 108px; }
+  .run-form textarea { min-height: 72px; }
+
   .modal { position: fixed; inset: 0; background: rgba(16,24,40,.42); display: none; align-items: center; justify-content: center; z-index: 200; padding: 24px; }
   .modal.open { display: flex; }
   .modal-box { background: var(--panel); border-radius: 12px; width: min(860px, 96vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(16,24,40,.24); }
@@ -138,6 +150,7 @@
       <div id="tag-list"></div>
     </div>
     <div class="side-foot" id="side-foot" style="display:none">
+      <div class="tnode" id="btn-runs"><span class="nm">检索记录</span><span class="cnt" id="runs-cnt"></span></div>
       <div class="tnode" id="btn-doctor"><span class="nm">一致性体检</span></div>
       <div class="tnode" id="btn-guide"><span class="nm">项目说明</span></div>
     </div>
@@ -264,6 +277,18 @@
   </div>
 </div>
 
+<div class="modal" id="runs-modal">
+  <div class="modal-box" style="width:min(1120px,97vw)">
+    <div class="modal-head">
+      <h3>检索记录</h3>
+      <span class="muted" id="runs-sum"></span>
+      <button class="act primary" id="runs-add">＋ 新增</button>
+      <button class="act" id="runs-close">关闭</button>
+    </div>
+    <div class="modal-body" id="runs-body"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -273,6 +298,7 @@ const state = {
   tagFilter: { type: "all", id: null, name: "全部文献" },
   sel: new Set(), offset: 0, limit: 60, total: 0, currentPaper: null, overview: null,
   fullMarkdown: null,
+  runs: [], runsEdit: null,
 };
 const KINDS = { pdf: "PDF", markdown: "解析" };
 
@@ -296,6 +322,7 @@ async function api(path, opts) {
   return data;
 }
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const cut = (s, n) => { s = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
 const pbase = (pid) => "/projects/" + encodeURIComponent(pid);
 
 /* ---------------- 项目 ---------------- */
@@ -334,13 +361,16 @@ function selectProject(pid) {
   state.tagFilter = { type: "all", id: null, name: "全部文献" };
   state.offset = 0;
   state.sel.clear();
+  state.runs = [];
+  state.runsEdit = null;
+  $("#runs-modal").classList.remove("open");
   $("#welcome").style.display = "none";
   $("#project-view").style.display = "block";
   $("#tag-sect").style.display = "block";
   $("#side-foot").style.display = "block";
   $("#scope-label").textContent = p.name;
   $("#scope-dir").textContent = p.dir;
-  loadOverview().then(loadTags).then(loadPapers);
+  loadOverview().then(loadTags).then(loadRuns).then(loadPapers);
   loadProjects();
 }
 
@@ -399,6 +429,124 @@ async function loadOverview() {
   sel.innerHTML = '<option value="">标注目的</option>' +
     kinds.map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + " (" + k.papers + ")</option>").join("");
   if (cur && kinds.some((k) => k.kind === cur)) sel.value = cur;
+}
+
+/* ---------------- 检索记录 ---------------- */
+
+async function loadRuns() {
+  if (!state.current) return;
+  const data = await api(pbase(state.current.project_id) + "/search-runs");
+  state.runs = data.items;
+  $("#runs-cnt").textContent = data.items.length || "";
+  if ($("#runs-modal").classList.contains("open")) renderRuns();
+}
+
+function runRowHtml(r) {
+  if (state.runsEdit === r.run_id) return runFormHtml(r);
+  const q = (r.query || "").trim();
+  const qCell = q
+    ? '<details><summary class="mono">' + esc(cut(q, 52)) + "</summary><pre>" + esc(q) + "</pre></details>"
+    : '<span class="muted">未记录</span>';
+  const num = (v) => (v == null ? '<span class="muted">—</span>' : String(v));
+  return '<tr><td class="mono">' + esc(r.name) + "</td>" +
+    "<td>" + (r.database ? esc(r.database) : '<span class="muted">—</span>') + "</td>" +
+    '<td class="mono" style="white-space:nowrap">' + (r.executed_at ? esc(r.executed_at) : '<span class="muted">—</span>') + "</td>" +
+    '<td style="text-align:right">' + num(r.hits) + "</td>" +
+    '<td style="text-align:right">' + num(r.retrieved) + "</td>" +
+    '<td class="q-cell">' + qCell + "</td>" +
+    '<td class="muted" style="max-width:190px">' + (r.note ? esc(cut(r.note, 70)) : "—") + "</td>" +
+    '<td style="white-space:nowrap">' +
+    '<button class="mini" data-edit-run="' + esc(r.run_id) + '">编辑</button> ' +
+    '<button class="mini" data-del-run="' + esc(r.run_id) + '">删除</button></td></tr>';
+}
+
+function runFormHtml(r) {
+  const val = (k) => esc(r && r[k] != null ? r[k] : "");
+  return '<tr class="edit-row"><td colspan="8">' +
+    '<div class="run-form" data-form="' + esc(r ? r.run_id : "") + '">' +
+    '<div class="title">' + (r ? "编辑 " + esc(r.name) : "新增检索记录") + "</div>" +
+    '<div class="grid">' +
+    '<label>检索名<input type="text" data-f="name" value="' + val("name") + '" placeholder="s01"></label>' +
+    '<label>数据库<input type="text" data-f="database" value="' + val("database") + '" placeholder="PubMed / Scopus / WoS"></label>' +
+    '<label>检索日期<input type="text" data-f="executed_at" value="' + val("executed_at") + '" placeholder="2026-12-04"></label>' +
+    '<label>命中<input type="number" min="0" data-f="hits" value="' + val("hits") + '" placeholder="不限"></label>' +
+    '<label>取回<input type="number" min="0" data-f="retrieved" value="' + val("retrieved") + '" placeholder="不限"></label>' +
+    "</div>" +
+    '<label>检索式原文<textarea data-f="query" placeholder="直接粘贴数据库里的检索式，别人复现全靠它">' +
+    (r ? esc(r.query || "") : "") + "</textarea></label>" +
+    '<label>说明<input type="text" data-f="note" value="' + val("note") + '" placeholder="入集口径、去重、时滞、未留存原因等"></label>' +
+    '<div class="row" style="margin:0">' +
+    '<button class="act primary" data-save-run>保存</button>' +
+    '<button class="act" data-cancel-run>取消</button>' +
+    '<span class="muted" style="font-size:11.5px">留空即清空该项；检索名必填。保存后 README 的检索一节随即重算。</span>' +
+    "</div></div></td></tr>";
+}
+
+function renderRuns() {
+  $("#runs-sum").textContent = state.runs.length
+    ? state.runs.length + " 条 · 检索式按录入顺序排列"
+    : "还没有记录";
+  if (!state.runs.length && state.runsEdit !== "new") {
+    $("#runs-body").innerHTML = '<div class="empty">还没有检索记录。每跑一条检索式就记一条：库、检索式原文、日期、命中与取回数——README 的「检索记录」「检索式」两节直接由这些数据生成。<br>只记“检索发生了什么”，文献本身仍由来源与标注表达。</div>';
+    return;
+  }
+  const rows = state.runs.map(runRowHtml);
+  if (state.runsEdit === "new") rows.unshift(runFormHtml(null));
+  $("#runs-body").innerHTML =
+    "<table><thead><tr><th>检索</th><th>数据库</th><th>日期</th>" +
+    '<th style="text-align:right">命中</th><th style="text-align:right">取回</th>' +
+    "<th>检索式</th><th>说明</th><th></th></tr></thead><tbody>" +
+    rows.join("") + "</tbody></table>";
+}
+
+async function openRuns() {
+  if (!state.current) return;
+  state.runsEdit = null;
+  await loadRuns();
+  renderRuns();
+  $("#runs-modal").classList.add("open");
+}
+
+async function saveRun(form) {
+  const f = (k) => form.querySelector('[data-f="' + k + '"]').value.trim();
+  const txt = (k) => f(k) || null;
+  const num = (k) => {
+    const raw = f(k);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : NaN;
+  };
+  const name = f("name");
+  if (!name) return toast("检索名不能为空（README 里靠它排序与引用）", true);
+  const hits = num("hits");
+  const retrieved = num("retrieved");
+  if (Number.isNaN(hits) || Number.isNaN(retrieved)) return toast("命中 / 取回要填非负整数，留空表示清空", true);
+  const rid = form.dataset.form;
+  const body = {
+    name, database: txt("database"), query: txt("query"), executed_at: txt("executed_at"),
+    hits, retrieved, note: txt("note"),
+  };
+  const base = pbase(state.current.project_id) + "/search-runs";
+  try {
+    if (rid) await api(base + "/" + encodeURIComponent(rid), { method: "PATCH", body: JSON.stringify(body) });
+    else await api(base, { method: "POST", body: JSON.stringify(body) });
+    state.runsEdit = null;
+    await loadRuns();
+    renderRuns();
+    toast(rid ? "已保存，README 同步更新" : "已新增检索记录");
+  } catch (err) { toast(err.message, true); }
+}
+
+async function deleteRun(rid) {
+  const run = state.runs.find((r) => r.run_id === rid);
+  if (!confirm("删除检索记录「" + (run ? run.name : rid) + "」？\nREADME 里对应的一行和检索式块会消失，文献本身不受影响。")) return;
+  try {
+    await api(pbase(state.current.project_id) + "/search-runs/" + encodeURIComponent(rid), { method: "DELETE" });
+    state.runsEdit = null;
+    await loadRuns();
+    renderRuns();
+    toast("已删除");
+  } catch (err) { toast(err.message, true); }
 }
 
 /* ---------------- 文献列表 ---------------- */
@@ -686,6 +834,13 @@ async function patchCurrent(body) {
 
 document.addEventListener("click", async (e) => {
   const t = e.target;
+  const er = t.closest("[data-edit-run]");
+  if (er) { state.runsEdit = er.dataset.editRun; renderRuns(); return; }
+  const dr = t.closest("[data-del-run]");
+  if (dr) { await deleteRun(dr.dataset.delRun); return; }
+  if (t.closest("[data-cancel-run]")) { state.runsEdit = null; renderRuns(); return; }
+  const sv = t.closest("[data-save-run]");
+  if (sv) { await saveRun(sv.closest(".run-form")); return; }
   const rt = t.closest("[data-rename-tag]");
   if (rt) {
     e.stopPropagation();
@@ -786,9 +941,14 @@ $("#doctor-modal").onclick = (e) => { if (e.target.id === "doctor-modal") $("#do
 $("#btn-guide").onclick = showGuide;
 $("#guide-close").onclick = () => $("#guide-modal").classList.remove("open");
 $("#guide-modal").onclick = (e) => { if (e.target.id === "guide-modal") $("#guide-modal").classList.remove("open"); };
+
+$("#btn-runs").onclick = () => openRuns().catch((e) => toast(e.message, true));
+$("#runs-add").onclick = () => { state.runsEdit = "new"; renderRuns(); };
+$("#runs-close").onclick = () => { state.runsEdit = null; $("#runs-modal").classList.remove("open"); };
+$("#runs-modal").onclick = (e) => { if (e.target.id === "runs-modal") { state.runsEdit = null; $("#runs-modal").classList.remove("open"); } };
 $("#btn-refresh").onclick = () => {
   loadProjects().then(() => {
-    if (state.current) loadOverview().then(loadTags).then(loadPapers);
+    if (state.current) loadOverview().then(loadTags).then(loadRuns).then(loadPapers);
   });
 };
 $("#btn-search").onclick = () => { state.offset = 0; loadPapers(); };
@@ -832,6 +992,8 @@ $("#d-delete").onclick = () => removePapers([state.currentPaper.paper_id]);
 
 loadProjects().then(() => {
   if (state.projects.length) selectProject(state.projects[0].project_id);
+  // 深链：/ #runs 直接打开检索记录面板（便于把某个面板发给别人）
+  if (location.hash === "#runs") setTimeout(() => openRuns().catch((e) => toast(e.message, true)), 0);
 });
 </script>
 </body>

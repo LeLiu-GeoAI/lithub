@@ -190,11 +190,12 @@ async fn delete_search_run(
     ))
 }
 
-/// 改检索记录：`{rid}` 可以是 run_id 也可以是名称，body 里只给要改的字段。
+/// 改检索记录：`{rid}` 可以是 run_id 也可以是名称，body 里只给要改的字段；
+/// 某一项给 `null` 表示清空（管理页清空输入框就是这么发的）。
 async fn update_search_run(
     State(hub): State<Arc<Hub>>,
     Path((pid, rid)): Path<(String, String)>,
-    Json(req): Json<SearchRunInput>,
+    Json(req): Json<SearchRunPatch>,
 ) -> AppResult<Json<SearchRunInfo>> {
     Ok(Json(
         run_blocking(hub, move |h| h.update_search_run(&pid, &rid, req)).await?,

@@ -459,12 +459,14 @@ impl Hub {
 
     /// 改一条检索记录：`key` 可以是 run_id 也可以是名称，只给要改的字段。
     /// 删除+重建会把 created_at 顶到末尾、打乱 s01→s13 的顺序，所以改要能原地改。
+    /// 字段缺席=不改，显式 `null`=清空（管理页清空输入框走的就是这条）。
     pub fn update_search_run(
         &self,
         pid: &str,
         key: &str,
-        req: SearchRunInput,
+        req: impl Into<SearchRunPatch>,
     ) -> AppResult<SearchRunInfo> {
+        let req: SearchRunPatch = req.into();
         let dir = self.project_dir(pid)?;
         let conn_arc = self.conn(pid)?;
         let conn = Self::lock(&conn_arc);
@@ -473,25 +475,33 @@ impl Hub {
             Some("") => return Err(AppError::bad_request("EMPTY_NAME", "检索名称不能为空")),
             other => other.map(str::to_string),
         };
+        if matches!(req.hits, Some(Some(h)) if h < 0) {
+            return Err(AppError::bad_request("INVALID_COUNT", "命中数不能为负"));
+        }
+        if matches!(req.retrieved, Some(Some(r)) if r < 0) {
+            return Err(AppError::bad_request("INVALID_COUNT", "取回数不能为负"));
+        }
+        // 每个可选字段用「是否给值 + 新值」两个参数表达，
+        // 这样 `Some(None)` 能真正写成 NULL，而 `None` 保持原值。
+        let (set_db, db) = split(req.database);
+        let (set_q, q) = split(req.query);
+        let (set_at, at) = split(req.executed_at);
+        let (set_hits, hits) = split(req.hits);
+        let (set_ret, ret) = split(req.retrieved);
+        let (set_note, note) = split(req.note);
         conn.execute(
             "UPDATE search_runs SET
                 name = COALESCE(?2, name),
-                database = COALESCE(?3, database),
-                query = COALESCE(?4, query),
-                executed_at = COALESCE(?5, executed_at),
-                hits = COALESCE(?6, hits),
-                retrieved = COALESCE(?7, retrieved),
-                note = COALESCE(?8, note)
+                database = CASE WHEN ?3 THEN ?4 ELSE database END,
+                query = CASE WHEN ?5 THEN ?6 ELSE query END,
+                executed_at = CASE WHEN ?7 THEN ?8 ELSE executed_at END,
+                hits = CASE WHEN ?9 THEN ?10 ELSE hits END,
+                retrieved = CASE WHEN ?11 THEN ?12 ELSE retrieved END,
+                note = CASE WHEN ?13 THEN ?14 ELSE note END
               WHERE run_id = ?1",
             params![
-                run_id,
-                name,
-                req.database,
-                req.query,
-                req.executed_at,
-                req.hits,
-                req.retrieved,
-                req.note
+                run_id, name, set_db, db, set_q, q, set_at, at, set_hits, hits, set_ret, ret, set_note,
+                note
             ],
         )?;
         self.write_guide(&dir, pid, &conn)?;
@@ -1923,9 +1933,17 @@ fn search_run_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchRunInfo>
     })
 }
 
+/// 把「改或不改、改成什么」拆成两个 SQL 参数。
+/// `None`（字段没给）→ (false, None)：保持原值；`Some(v)` → (true, v)：写入 v，v 为 None 时写 NULL。
+fn split<T>(v: Option<Option<T>>) -> (bool, Option<T>) {
+    match v {
+        Some(x) => (true, x),
+        None => (false, None),
+    }
+}
+
 /// 检索记录参数既可以是 `run_xxx` 也可以是名称，和标签的处理方式保持一致。
-fn resolve_search_run(conn: &Connection, key: &str) -> AppResult<String> {
-    let by_id: i64 = conn.query_row(
+fn resolve_search_run(conn: &Connection, key: &str) -> AppResult<String> {    let by_id: i64 = conn.query_row(
         "SELECT COUNT(*) FROM search_runs WHERE run_id = ?1",
         [key],
         |r| r.get(0),

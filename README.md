@@ -121,7 +121,7 @@ Zotero 更适合「读文献、写引用」；LitHub 更适合「批量处理文
 | `doctor --project [--fix]` | 一致性体检：库里的路径与磁盘对不上时列出来，`--fix` 顺手改库 |
 | `guide --project` | 打印项目说明（按当前数据重新渲染） |
 | `search-runs --project` / `add-search-run --project --name --database --query --executed-at --hits --retrieved --note` | 检索记录 |
-| `update-search-run --project --run [--name --database --query --executed-at --hits --retrieved --note]` | 改一条检索记录（`--run` 可写 ID 或名称），只给要改的字段 |
+| `update-search-run --project --run [--name --database --query --executed-at --hits --retrieved --note]` | 改一条检索记录（`--run` 可写 ID 或名称），只给要改的字段；HTTP `PATCH` 传 `null` 表示清空该项 |
 
 ### HTTP
 
@@ -211,6 +211,12 @@ HTTP 用 `GET /doctor` / `POST /doctor {"fix":true}`，管理页侧栏有「一�
 
 原则：候选池与纳入集不相加（漏斗上下层）；子库只装纳入文献；只存纳入集时，漏斗数字必须写进 `description` 或 `search_runs.note`，否则 PRISMA 无法从库内复现；同一个数字只在一个地方定义。
 
+### 管理页里的检索记录面板
+
+侧栏「检索记录」是 `search_runs` 的可编辑视图：新增一条、原地改命中数/日期、补上后来才找到的检索式、删掉记错的一行。长检索式默认折叠成一行，点开看原文。清空某个输入框表示**把该字段清成空**（不是「不改」），数字填错也能抹掉；保存后 `README.md` 的「检索记录」与「检索式」两节立刻重算。直接访问 `http://127.0.0.1:8765/#runs` 可打开这个面板。
+
+命令行与 HTTP 的语义一致：只给要改的字段；HTTP `PATCH` 里显式传 `null` 即清空。
+
 ## Agent Skill
 
 `skills/lithub/SKILL.md` 是给 agent 用的技能说明，覆盖：先写说明再入库、标签 `note` 模板、检索 vs 纳入四层、推荐工作流、说明质量检查清单、反模式、CLI/HTTP 速查。**这是 skill 的唯一真源。**
@@ -275,6 +281,7 @@ cargo build --release   # 产物：target\release\lithub.exe
 
 ## 变更
 
+- **0.2.3** —— 管理页新增**检索记录面板**（侧栏「检索记录」，`#runs` 深链）：表格里新增、原地编辑、删除 `search_runs`，长检索式折叠显示；`PATCH /search-runs/{rid}` 现在能把单个字段**清空**（body 里给 `null`），填错的命中数/日期不必删了重记；`scripts/smoke.py` 补 7 项 HTTP 断言（共 73 项）。
 - **0.2.2** —— 说明里补上**检索式原文**（`search_runs.query` 现在以代码块渲染，表格放不下的长式也有地方落）；新增 `update-search-run` / `PATCH /search-runs/{rid}` / `hub_update_search_run`（改命中数、补检索式不必删了重加，顺序不会乱）；`papers` 的 `--category` 与 `?category_id=` 现在都接受标签名（写错返回 400 并列出可用标签，不再静默返回空列表）；新增 `delete-tag`；`scripts/smoke.py` 覆盖 CLI / HTTP / MCP 三条入口 66 项断言。
 - **0.2.1** —— 修正 `doctor` 计数口径（修复模式下的 `fixed` 与 `issue_count` 现在一致，孤儿目录不再重复计数）；`--data-dir` 的分隔符统一为原生形式，`doctor` 新增 `path_separators` 判定，用于清理历史上混写 `/` 与 `\` 的路径。
 - **0.2.0** —— 一致性体检 `doctor`（CLI / HTTP / MCP / 管理页）；说明自动刷新：`attach`、写标注、改单篇后按数据重渲染 README（2 秒节流，命令退出前补齐）；`update-project` / `update-tag` 与 partial PATCH（可只改名字或只改说明）；CLI 补齐标签管理与列表筛选（`tags`、`new-tag`、`update-tag`、`tag-papers`、`--offset`、`--annotation` 等）；`pdf_path` 空串与 `NULL` 的判定统一。

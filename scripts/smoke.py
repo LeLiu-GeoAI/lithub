@@ -253,6 +253,24 @@ def main() -> int:
         check("HTTP 取 PDF 返回原始字节", st == 200 and body.startswith(b"%PDF-"), (st, body[:8] if body else None))
         st, _ = req("GET", f"/api/v1/projects/{pid}/nope")
         check("不存在的项目 404/400", st >= 400, st)
+
+        # 管理页的检索记录面板走这几个接口：新增 / 改 / 清空 / 删
+        st, run = req("POST", f"/api/v1/projects/{pid}/search-runs",
+                      {"name": "s03", "database": "Scopus", "query": "TITLE-ABS-KEY(x)", "hits": 7})
+        check("HTTP 新增检索记录", st == 200 and run["hits"] == 7, (st, run))
+        st, run2 = req("PATCH", f"/api/v1/projects/{pid}/search-runs/{run['run_id']}", {"hits": None})
+        check("HTTP 检索记录可清空数字", st == 200 and run2["hits"] is None, (st, run2))
+        st, run3 = req("PATCH", f"/api/v1/projects/{pid}/search-runs/s03", {"note": "按名称改"})
+        check("HTTP PATCH 检索记录认名称", st == 200 and run3["note"] == "按名称改", (st, run3))
+        st, run4 = req("PATCH", f"/api/v1/projects/{pid}/search-runs/s03", {"database": "WoS"})
+        check("HTTP 改一个字段不动其他字段", st == 200 and run4["query"] == "TITLE-ABS-KEY(x)" and run4["hits"] is None, (st, run4))
+        st, _ = req("PATCH", f"/api/v1/projects/{pid}/search-runs/s03", {"hits": -1})
+        check("HTTP 负数命中 400", st == 400, st)
+        st, lst = req("GET", f"/api/v1/projects/{pid}/search-runs")
+        check("HTTP 检索记录顺序不变", [r["name"] for r in lst["items"]] == ["s01", "s02", "s03"],
+              [r["name"] for r in lst["items"]])
+        st, _ = req("DELETE", f"/api/v1/projects/{pid}/search-runs/{run['run_id']}")
+        check("HTTP 删除检索记录", st == 200, st)
     finally:
         srv.terminate()
         try:

@@ -303,6 +303,55 @@ pub struct SearchRunInput {
     pub note: Option<String>,
 }
 
+/// 改检索记录用的补丁。和 `SearchRunInput` 的区别在于**能表达“清空”**：
+/// 字段缺席 = 不改，字段为 `null` = 清空，字段有值 = 覆盖。
+/// 管理页把输入框清空后提交的就是 `null`，否则填错的命中数永远删不掉。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SearchRunPatch {
+    /// 名称是 NOT NULL，只能改名不能清空
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub database: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub query: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub executed_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub hits: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub retrieved: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub note: Option<Option<String>>,
+}
+
+/// 缺席 → `None`（不改）；显式 `null` → `Some(None)`（清空）；有值 → `Some(Some(v))`。
+fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(de).map(Some)
+}
+
+/// CLI / MCP 只给“要改的字段”，缺省即不改，所以直接映射成 `Some(Some(v))`。
+impl From<SearchRunInput> for SearchRunPatch {
+    fn from(r: SearchRunInput) -> Self {
+        fn up<T>(v: Option<T>) -> Option<Option<T>> {
+            v.map(Some)
+        }
+        Self {
+            name: r.name,
+            database: up(r.database),
+            query: up(r.query),
+            executed_at: up(r.executed_at),
+            hits: up(r.hits),
+            retrieved: up(r.retrieved),
+            note: up(r.note),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchRunInfo {
     pub run_id: String,

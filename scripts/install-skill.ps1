@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   构建 LitHub 并把二进制与 SKILL.md 安装到 agent 技能目录。
 
